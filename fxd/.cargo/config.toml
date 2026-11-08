@@ -1,0 +1,2 @@
+[target.aarch64-linux-android]
+linker = "D:/Android/ndk/29.0.14206865/toolchains/llvm/prebuilt/windows-x86_64/bin/aarch64-linux-android26-clang.cmd"

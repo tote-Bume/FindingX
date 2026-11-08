@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 手绘图标：深色圆角底 + 紫青双色「X」，右斜笔收成一段帧脉冲折线 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- 圆角底 -->
+    <path
+        android:fillColor="#15151C"
+        android:pathData="M26,4 H82 A22,22 0 0 1 104,26 V82 A22,22 0 0 1 82,104 H26 A22,22 0 0 1 4,82 V26 A22,22 0 0 1 26,4 Z" />
+
+    <!-- 底色内描边（一层薄高光，避免纯平） -->
+    <path
+        android:strokeColor="#2A2A38"
+        android:strokeWidth="1.5"
+        android:strokeLineCap="round"
+        android:pathData="M26,5.5 H82 A20.5,20.5 0 0 1 102.5,26 V82 A20.5,20.5 0 0 1 82,102.5 H26 A20.5,20.5 0 0 1 5.5,82 V26 A20.5,20.5 0 0 1 26,5.5 Z" />
+
+    <!-- X 左斜：紫 -->
+    <path
+        android:strokeColor="#8E7BFF"
+        android:strokeWidth="9"
+        android:strokeLineCap="round"
+        android:pathData="M34,33 L70,73" />
+
+    <!-- X 右斜：青，分三段形成脉冲折线 -->
+    <path
+        android:strokeColor="#4DD0E1"
+        android:strokeWidth="9"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M74,33 L62,45.5 L67.5,51 L55,63.5 L63,70.5" />
+
+    <!-- 交叉点上方的小脉冲点 -->
+    <path
+        android:fillColor="#8E7BFF"
+        android:pathData="M54,46 a3.2,3.2 0 1 0 0.01,0 Z" />
+</vector>

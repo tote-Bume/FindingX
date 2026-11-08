@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 启动呼吸环：细描边圆环，淡青色，透明内部 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="oval">
+    <solid android:color="#00000000" />
+    <stroke
+        android:width="1.5dp"
+        android:color="#3A4DD0E1" />
+</shape>

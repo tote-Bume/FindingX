@@ -1,0 +1,1540 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light" data-contrast="standard" data-motion="standard">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#f4f5f9">
+<title>Finding X</title>
+<link rel="stylesheet" href="designsystem.css">
+<link rel="stylesheet" href="themes.css">
+    <link rel="stylesheet" href="themes-lab50.css">
+</head>
+<body>
+<div class="fx-wallpaper" id="wallpaper"></div>
+<div class="fx-scrim"></div>
+
+<!-- ===== 紧凑顶栏（不是大 Hero）===== -->
+<header class="fx-topbar">
+  <h1 class="fx-h1">Finding <em>X</em></h1>
+  <div class="fx-topactions">
+    <button class="fx-iconbtn fx-iconbtn--round" id="bDashRefresh" aria-label="刷新">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17.65 6.35A8 8 0 1 0 19.73 14h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg>
+    </button>
+  <button class="fx-iconbtn" id="bTopSettings" data-i18n-aria="a11y.settings" aria-label="打开设置">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17v2h6v-2H3zM3 5v2h10V5H3zm10 16v-2h8v-2h-8v-2h-2v6h2zM7 9v2H3v2h4v2h2V9H7zm14 4v-2H11v2h10zm-6-4h2V7h4V5h-4V3h-2v6z"/></svg>
+  </button>
+  </div>
+</header>
+
+<main class="fx-page" id="content">
+
+  <!-- ============ 仪表盘 ============ -->
+  <section id="page-dash" aria-label="仪表盘">
+
+    <div class="fx-card fx-card--err" id="connErr" hidden role="alert">
+      <div class="fx-card__title" style="margin-bottom:6px">无法连接模块后端</div>
+      <p class="fx-micro" id="connErrMsg" style="word-break:break-all"></p>
+      <p class="fx-micro fx-dim" id="connErrDiag"></p>
+      <p class="fx-micro fx-dim" style="margin-top:8px">
+        需要在支持模块 WebUI 的管理器中打开（KernelSU / APatch / WebUI-X / MMRL）。
+        若上述环境已具备，请确认模块已正确安装且 /data/adb/modules/findingx/webui.sh 存在。
+      </p>
+    </div>
+
+    <div class="fx-ringwrap">
+      <div class="fx-ring" role="img" id="ring" data-i18n-aria="a11y.ring" aria-label="状态环">
+        <svg class="fx-ring__svg" viewBox="0 0 224 224" aria-hidden="true">
+          <circle class="fx-ring__track" cx="112" cy="112" r="100"></circle>
+          <path class="fx-ring__wave" id="ringWave" d=""></path>
+        </svg>
+        <div class="fx-ring__center">
+          <div class="fx-ring__val" id="ringVal">—</div>
+          <div class="fx-ring__sub" id="ringSub" data-i18n="dash.busy">负载</div>
+        </div>
+      </div>
+      <div class="fx-statusrow" id="statusRow">
+        <span class="fx-badge fx-badge--off" id="sRun">—</span>
+        <span class="fx-badge fx-badge--off" id="sEng">—</span>
+        <span class="fx-badge fx-badge--off" id="sGate">—</span>
+      </div>
+    </div>
+
+    <div class="fx-rings3">
+      <div class="fx-ringcard">
+        <div class="fx-ringcard__ring" id="rcTemp">
+          <span class="fx-ringcard__v" id="mTemp">—</span>
+        </div>
+        <div class="fx-ringcard__k">CPU 温度</div>
+      </div>
+      <div class="fx-ringcard">
+        <div class="fx-ringcard__ring" id="rcFrames">
+          <span class="fx-ringcard__v" id="mFrames">—</span>
+        </div>
+        <div class="fx-ringcard__k">已投递帧</div>
+      </div>
+      <div class="fx-ringcard">
+        <div class="fx-ringcard__ring" id="rcEvents">
+          <span class="fx-ringcard__v" id="mEvents">—</span>
+        </div>
+        <div class="fx-ringcard__k">ioctl 事件</div>
+      </div>
+    </div>
+
+    <div class="fx-card">
+      <div class="fx-card__head">
+        <h2 class="fx-card__title" data-i18n="dash.kernel">内核通道</h2>
+      </div>
+      <div class="fx-kstate" id="kState">
+        <div class="fx-kstate__item" data-k="dev" data-ok="0">
+          <span class="fx-kstate__dot" aria-hidden="true"></span>
+          <span class="fx-kstate__k">perf_ioctl</span>
+          <span class="fx-kstate__v" id="sDev">—</span>
+        </div>
+        <div class="fx-kstate__item" data-k="ie" data-ok="0">
+          <span class="fx-kstate__dot" aria-hidden="true"></span>
+          <span class="fx-kstate__k">ifas_enable</span>
+          <span class="fx-kstate__v" id="sIe">—</span>
+        </div>
+        <div class="fx-kstate__item" data-k="egp" data-ok="0" data-more="1" hidden>
+          <span class="fx-kstate__dot" aria-hidden="true"></span>
+          <span class="fx-kstate__k">GPU 策略</span>
+          <span class="fx-kstate__v" id="sEgp">—</span>
+        </div>
+        <div class="fx-kstate__item" data-k="tid" data-ok="0">
+          <span class="fx-kstate__dot" aria-hidden="true"></span>
+          <span class="fx-kstate__k" data-i18n="dash.tid">目标 tid</span>
+          <span class="fx-kstate__v fx-mono" id="sTid">—</span>
+        </div>
+        <div class="fx-kstate__item" data-k="er" data-ok="0" data-more="1" hidden>
+          <span class="fx-kstate__dot" aria-hidden="true"></span>
+          <span class="fx-kstate__k">engage / release</span>
+          <span class="fx-kstate__v fx-mono" id="sEr">—</span>
+        </div>
+        <div class="fx-kstate__item" data-k="ceil" data-ok="0" data-more="1" hidden>
+          <span class="fx-kstate__dot" aria-hidden="true"></span>
+          <span class="fx-kstate__k" data-i18n="dash.ceil">频率上限</span>
+          <span class="fx-kstate__v" id="mCeil">—</span>
+        </div>
+        <div class="fx-kstate__item" data-k="kern" data-ok="0" data-more="1" hidden>
+          <span class="fx-kstate__dot" aria-hidden="true"></span>
+          <span class="fx-kstate__k">内核 · 策略</span>
+          <span class="fx-kstate__v fx-mono" id="sKern">—</span>
+        </div>
+      </div>
+      <button class="fx-moretoggle" id="bKMore" type="button" aria-expanded="false">
+        <span id="bKMoreLabel">展开更多</span>
+        <span class="fx-moretoggle__arrow" aria-hidden="true">▾</span>
+      </button>
+    </div>
+  </section>
+
+  <!-- ============ 配置 ============ -->
+  <section id="page-conf" hidden aria-label="配置">
+    <div class="fx-page__head">
+      <h1 class="fx-page__title" data-i18n="nav.conf">配置</h1>
+      <div class="fx-spacer"></div>
+      <button class="fx-btn fx-btn--ghost fx-btn--sm" id="bConfReload" data-i18n="conf.reload">重新加载</button>
+    </div>
+
+    <div class="fx-search fx-mb4" role="search">
+      <span class="fx-search__icon" aria-hidden="true">⌕</span>
+      <input id="inConfSearch" type="search" placeholder="搜索配置项" aria-label="搜索配置项">
+    </div>
+
+    <div id="confFormHost"></div>
+
+    <p class="fx-micro fx-dim fx-center fx-mt3" id="confStatus"></p>
+  </section>
+
+  <!-- 未保存变更浮条 -->
+  <div class="fx-savebar" id="saveBar" role="status" aria-live="polite" aria-hidden="true">
+    <span class="fx-savebar__text" id="saveBarText"></span>
+    <button class="fx-btn fx-btn--ghost fx-btn--sm" id="bConfDiscard" data-i18n="conf.discard">放弃</button>
+    <button class="fx-btn fx-btn--filled fx-btn--sm" id="bConfSave" data-i18n="common.save">保存</button>
+  </div>
+
+  <!-- ============ 日志 ============ -->
+  <section id="page-log" hidden aria-label="日志">
+    <div class="fx-page__head">
+      <h1 class="fx-page__title" data-i18n="nav.log">日志</h1>
+      <div class="fx-spacer"></div>
+      <button class="fx-iconbtn" id="bLogMore" aria-label="更多" aria-haspopup="menu">⋮</button>
+    </div>
+    <div class="fx-seg fx-mb3" role="group" aria-label="日志类型">
+      <button class="fx-seg__btn fx-on" data-log="fxd" aria-pressed="true">fxd</button>
+      <button class="fx-seg__btn" data-log="sf" aria-pressed="false">sf</button>
+      <button class="fx-seg__btn" data-log="fx" aria-pressed="false">fx</button>
+    </div>
+    <input class="fx-logfilter fx-mb3" id="inLogFilter" type="search"
+           placeholder="过滤关键词" aria-label="过滤日志">
+    <div id="logHost"></div>
+  </section>
+
+  <!-- ============ 目标应用（二级页）============ -->
+  <section id="page-apps" hidden aria-label="目标应用" data-immersive="true">
+    <div class="fx-page__head">
+      <button class="fx-iconbtn" id="bAppsBack" aria-label="返回">←</button>
+      <h1 class="fx-page__title">目标应用</h1>
+      <div class="fx-spacer"></div>
+      <span class="fx-badge fx-badge--secondary" id="appsCount">0</span>
+    </div>
+    <p class="fx-micro fx-dim" style="padding-inline:4px;margin:-4px 0 10px">
+      勾选后立即写入配置。全部取消 = 全局模式（tid=1）。
+    </p>
+    <div class="fx-field" style="margin-bottom:10px">
+      <input id="inAppSearch" class="fx-input" placeholder="搜索包名" autocomplete="off">
+    </div>
+    <div id="appsHost"></div>
+  </section>
+
+  <!-- ============ 设置（含关于/FAQ）============ -->
+  <section id="page-settings" data-immersive="true" hidden aria-label="设置">
+    <div class="fx-page__head">
+      <button class="fx-iconbtn" id="bSettingsBack" data-i18n-aria="a11y.back" aria-label="返回">←</button>
+      <h1 class="fx-page__title" data-i18n="settings.title">设置</h1>
+    </div>
+
+    <div class="fx-search fx-mb4" role="search">
+      <span class="fx-search__icon" aria-hidden="true">⌕</span>
+      <input id="inSettingsSearch" type="search" placeholder="搜索设置项" aria-label="搜索设置项">
+    </div>
+
+    <h2 class="fx-section" data-i18n="settings.fan">风扇</h2>
+    <div class="fx-card">
+      <div class="fx-optrow">
+        <div class="fx-optrow__text">
+          <div class="fx-label" data-i18n="settings.fan.enable">风扇控制</div>
+          <div class="fx-optrow__desc" data-i18n="settings.fan.enable.desc">关闭后交给系统温度曲线</div>
+        </div>
+        <button class="fx-toggle" id="fanToggle" type="button" role="switch" aria-checked="false">
+          <span class="fx-toggle__knob"></span>
+        </button>
+      </div>
+      <div class="fx-optrow">
+        <div class="fx-optrow__text">
+          <div class="fx-label" data-i18n="settings.fan.level">转速档位</div>
+          <div class="fx-optrow__desc" id="fanState">—</div>
+        </div>
+        <input type="range" id="fanLevel" class="fx-range" min="0" max="5" step="1" value="0">
+      </div>
+    </div>
+
+    <h2 class="fx-section" data-i18n="settings.appearance">外观</h2>
+    <div class="fx-card">
+<div class="fx-optrow">
+        <div class="fx-optrow__text"><div class="fx-label" data-i18n="settings.theme">主题</div></div>
+        <div class="fx-seg" role="group" data-setting="theme">
+          <button class="fx-seg__btn" data-val="light" data-i18n="settings.theme.light">浅色</button>
+          <button class="fx-seg__btn" data-val="dark" data-i18n="settings.theme.dark">深色</button>
+          <button class="fx-seg__btn" data-val="auto" data-i18n="settings.theme.auto">系统</button>
+        </div>
+      </div>
+      <div class="fx-optrow">
+        <div class="fx-optrow__text">
+          <div class="fx-label" data-i18n="settings.motion">动效</div>
+          <div class="fx-optrow__desc" data-i18n="settings.motion.desc">更有阻尼、更有弹性的弹簧曲线</div>
+        </div>
+        <div class="fx-seg" role="group" data-setting="motion">
+          <button class="fx-seg__btn" data-val="standard" data-i18n="settings.motion.standard">标准</button>
+          <button class="fx-seg__btn" data-val="spring" data-i18n="settings.motion.spring">实验</button>
+        </div>
+      </div>
+      <div class="fx-optrow">
+        <div class="fx-optrow__text"><div class="fx-label" data-i18n="settings.contrast">对比度</div></div>
+        <div class="fx-seg" role="group" data-setting="contrast">
+          <button class="fx-seg__btn" data-val="high" data-i18n="settings.contrast.high">高</button>
+          <button class="fx-seg__btn" data-val="standard" data-i18n="settings.contrast.standard">中</button>
+          <button class="fx-seg__btn" data-val="low" data-i18n="settings.contrast.low">低</button>
+        </div>
+      </div>
+      <div class="fx-optrow">
+        <div class="fx-optrow__text">
+          <div class="fx-label" data-i18n="settings.fontSize">字体大小</div>
+          <div class="fx-optrow__desc" data-i18n="settings.fontSize.desc">只缩放文字</div>
+        </div>
+        <div class="fx-seg" role="group" data-setting="fontScale">
+          <button class="fx-seg__btn" data-val="0.9" data-i18n="settings.size.s">小</button>
+          <button class="fx-seg__btn" data-val="1" data-i18n="settings.size.m">标准</button>
+          <button class="fx-seg__btn" data-val="1.1" data-i18n="settings.size.l">大</button>
+          <button class="fx-seg__btn" data-val="1.25" data-i18n="settings.size.xl">超大</button>
+        </div>
+      </div>
+      <div class="fx-optrow">
+        <div class="fx-optrow__text">
+          <div class="fx-label" data-i18n="settings.uiScale">显示大小</div>
+          <div class="fx-optrow__desc" data-i18n="settings.uiScale.desc">整体缩放界面</div>
+        </div>
+        <div class="fx-seg" role="group" data-setting="uiScale">
+          <button class="fx-seg__btn" data-val="0.9" data-i18n="settings.size.s">小</button>
+          <button class="fx-seg__btn" data-val="1" data-i18n="settings.size.m">标准</button>
+          <button class="fx-seg__btn" data-val="1.1" data-i18n="settings.size.l">大</button>
+          <button class="fx-seg__btn" data-val="1.2" data-i18n="settings.size.xl">超大</button>
+        </div>
+      </div>
+      <hr class="fx-hr">
+      <div class="fx-inline fx-wrap">
+        <button class="fx-btn fx-btn--tonal fx-btn--sm" id="bThemeExport" data-i18n="settings.export">导出主题</button>
+        <button class="fx-btn fx-btn--tonal fx-btn--sm" id="bThemeImport" data-i18n="settings.import">导入主题</button>
+      </div>
+    </div>
+
+    <h3 class="fx-sub" data-i18n="settings.wallpaper">壁纸</h3>
+    <div class="fx-card">
+      <div class="fx-optrow">
+        <div class="fx-optrow__text">
+          <div class="fx-label" data-i18n="settings.wallpaper.pick">选择图片</div>
+          <div class="fx-optrow__desc" data-i18n="settings.wallpaper.desc">文字颜色跟随壁纸明暗（4.5:1 保护）</div>
+        </div>
+      </div>
+      <div class="fx-inline fx-wrap">
+        <button class="fx-btn fx-btn--tonal fx-btn--sm" id="bWallpaperPick" data-i18n="settings.wallpaper.pick">选择图片</button>
+        <button class="fx-btn fx-btn--ghost fx-btn--sm" id="bWallpaperClear" data-i18n="settings.wallpaper.clear">清除</button>
+      </div>
+    </div>
+
+    <h3 class="fx-sub" data-i18n="settings.navbar">底栏</h3>
+    <div class="fx-card">
+      <div class="fx-optrow">
+        <div class="fx-optrow__text"><div class="fx-label" data-i18n="settings.navbar.style">风格</div></div>
+        <div class="fx-seg" role="group" data-setting="navbarStyle">
+          <button class="fx-seg__btn" data-val="liquid" data-i18n="settings.navbar.liquid">液态玻璃</button>
+          <button class="fx-seg__btn" data-val="flat" data-i18n="settings.navbar.flat">平铺</button>
+          <button class="fx-seg__btn" data-val="compact" data-i18n="settings.navbar.compact">紧凑</button>
+          <button class="fx-seg__btn" data-val="rail" data-i18n="settings.navbar.rail">侧栏</button>
+          <button class="fx-seg__btn" data-val="drawer" data-i18n="settings.navbar.drawer">抽屉</button>
+        </div>
+      </div>
+    </div>
+
+    <h2 class="fx-section" data-i18n="faq.title">常见问题</h2>
+    <div class="fx-card">
+      <div id="faqHost"></div>
+    </div>
+
+    <button class="fx-moretoggle fx-mt4" id="bEnv" type="button" aria-expanded="false">
+      <span>环境</span>
+      <span class="fx-moretoggle__arrow" aria-hidden="true">▾</span>
+    </button>
+    <div class="fx-card fx-card--tight" id="envBox" hidden>
+      <div class="fx-kstate" id="envState">
+        <div class="fx-kstate__item" data-k="module" data-ok="0">
+          <span class="fx-kstate__dot" aria-hidden="true"></span>
+          <span class="fx-kstate__k">模块</span>
+          <span class="fx-kstate__v">—</span>
+        </div>
+        <div class="fx-kstate__item" data-k="backend" data-ok="0">
+          <span class="fx-kstate__dot" aria-hidden="true"></span>
+          <span class="fx-kstate__k">后端</span>
+          <span class="fx-kstate__v">—</span>
+        </div>
+        <div class="fx-kstate__item" data-k="fxd" data-ok="0">
+          <span class="fx-kstate__dot" aria-hidden="true"></span>
+          <span class="fx-kstate__k">引擎</span>
+          <span class="fx-kstate__v">—</span>
+        </div>
+        <div class="fx-kstate__item" data-k="ifas" data-ok="0">
+          <span class="fx-kstate__dot" aria-hidden="true"></span>
+          <span class="fx-kstate__k">内核</span>
+          <span class="fx-kstate__v">—</span>
+        </div>
+        <div class="fx-kstate__item" data-k="root" data-ok="0">
+          <span class="fx-kstate__dot" aria-hidden="true"></span>
+          <span class="fx-kstate__k">权限</span>
+          <span class="fx-kstate__v">—</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="fx-mt4">
+      <button class="fx-btn fx-btn--danger fx-btn--block" id="bSettingsReset" data-i18n="settings.reset">恢复默认设置</button>
+    </div>
+  </section>
+</main>
+
+<!-- ===== 悬浮底栏（5 项）===== -->
+<nav class="fx-navbar" data-style="flat" data-icons="rounded" id="navbar" data-i18n-aria="a11y.nav" aria-label="主导航">
+  <div class="fx-drawer-grip" aria-hidden="true"><div class="fx-drawer-grip__bar"></div></div>
+  <div class="fx-navrow">
+    <button class="fx-navbtn" data-page="dash" aria-current="page">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2Zm0 18a8 8 0 1 1 8-8 8 8 0 0 1-8 8Zm0-13a5 5 0 1 0 5 5 5 5 0 0 0-5-5Zm0 8a3 3 0 1 1 3-3 3 3 0 0 1-3 3Z"/></svg>
+      <span data-i18n="nav.dash">首页</span>
+    </button>
+    <button class="fx-navbtn" data-page="conf">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.4 13a7.6 7.6 0 0 0 0-2l2-1.5a.5.5 0 0 0 .1-.7l-2-3.4a.5.5 0 0 0-.6-.2l-2.3 1a7.4 7.4 0 0 0-1.7-1L14.5 2.4A.5.5 0 0 0 14 2h-4a.5.5 0 0 0-.5.4L9 5.2a7.4 7.4 0 0 0-1.7 1l-2.3-1a.5.5 0 0 0-.6.2l-2 3.4a.5.5 0 0 0 .1.7L4.6 11a7.6 7.6 0 0 0 0 2l-2 1.5a.5.5 0 0 0-.1.7l2 3.4a.5.5 0 0 0 .6.2l2.3-1a7.4 7.4 0 0 0 1.7 1l.5 2.8a.5.5 0 0 0 .5.4h4a.5.5 0 0 0 .5-.4l.5-2.8a7.4 7.4 0 0 0 1.7-1l2.3 1a.5.5 0 0 0 .6-.2l2-3.4a.5.5 0 0 0-.1-.7ZM12 15a3 3 0 1 1 3-3 3 3 0 0 1-3 3Z"/></svg>
+      <span data-i18n="nav.conf">配置</span>
+    </button>
+    <button class="fx-navbtn" data-page="log">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2Zm0 4h14v12H5Zm2 2h10v2H7Zm0 4h7v2H7Z"/></svg>
+      <span data-i18n="nav.log">日志</span>
+    </button>
+  </div>
+</nav>
+
+<script src="ui.js"></script>
+<script>
+"use strict";
+/* ================= 页面逻辑 ================= */
+(function () {
+  const $ = (id) => document.getElementById(id);
+  const PAGES = ["dash", "conf", "log", "settings", "apps"];
+
+  let S = FX.loadSettings();
+  let curPage = "dash";
+  let dashTimer = null;
+  let ringRaf = null;
+  let ringPct = 0, ringTarget = 0;
+  let running = false;      // 守护是否在跑（决定按钮文案）
+  let lastState = null;
+
+  const applyUI = () => FX.applyAll(S);
+
+  /* ---- 分段控件 ---- */
+  function bindSegGroups() {
+    document.querySelectorAll("[data-setting]").forEach((group) => {
+      const key = group.getAttribute("data-setting");
+      group.querySelectorAll(".fx-seg__btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          S[key] = btn.getAttribute("data-val");
+          FX.saveSettings(S);
+          if (key === "theme") FX.applyTheme(S, { revealFrom: btn });
+          else applyUI();
+          syncSegState();
+        });
+      });
+    });
+  }
+  function syncSegState() {
+    document.querySelectorAll("[data-setting]").forEach((group) => {
+      const key = group.getAttribute("data-setting");
+      group.querySelectorAll(".fx-seg__btn").forEach((btn) => {
+        btn.setAttribute("aria-pressed", String(S[key] === btn.getAttribute("data-val")));
+      });
+    });
+  }
+
+  /* ---- 风扇（/sys/kernel/fan/*） ---- */
+  let fanEn = false, fanLv = 0, fanUnsupported = false, fanBusy = false;
+  async function initFan() {
+    if (fanBusy) return;
+    try {
+      const j = await call("fan");
+      const tgl = $("fanToggle"), lv = $("fanLevel"), st = $("fanState");
+      if (!tgl || !lv || !st) return;
+      if (!j.supported) {
+        fanUnsupported = true;
+        tgl.disabled = true;
+        lv.disabled = true;
+        st.textContent = "本机无风扇节点";
+        return;
+      }
+      fanEn = String(j.enable) === "1";
+      fanLv = parseInt(j.level, 10) || 0;
+      tgl.setAttribute("aria-checked", fanEn ? "true" : "false");
+      lv.value = String(fanLv);
+      st.textContent = (fanEn ? "手动 · 档位 " + fanLv : "系统接管") +
+        (j.speed && j.speed !== "?" ? " · 转速 " + j.speed : "");
+    } catch (e) { /* 后端不可用时保持静默 */ }
+  }
+  async function applyFan() {
+    if (fanUnsupported || fanBusy) return;
+    fanBusy = true;
+    try {
+      const r = await call("fan_set", fanEn ? "1" : "0", String(fanLv));
+      // 档位节点拒绝写入时后端只返回 warn：开关已生效，不按失败处理
+      if (r && r.warn) {
+        FX.toast("开关已生效，档位未写入（节点拒绝）", 3000);
+      }
+      await initFan();
+    } catch (e) {
+      FX.toast("风扇写入失败：" + e.message, 3000);
+    } finally { fanBusy = false; }
+  }
+  $("fanToggle").addEventListener("click", () => {
+    if (fanUnsupported) return;
+    fanEn = !fanEn;
+    $("fanToggle").setAttribute("aria-checked", fanEn ? "true" : "false");
+    applyFan();
+  });
+  $("fanLevel").addEventListener("change", () => {
+    if (fanUnsupported) return;
+    fanLv = parseInt($("fanLevel").value, 10) || 0;
+    applyFan();
+  });
+
+  /* ---- 路由 ---- */
+  let keepConfForm = false;   // 从二级页返回时保留表单，避免丢掉未保存的改动
+  let confSaveFailUntil = 0;  // 保存失败后的冷却截止时间（毫秒），避免每次切页都重试
+  const pageScroll = {};
+
+  async function showPage(name) {
+    if (!PAGES.includes(name)) name = "dash";
+    const prev = curPage;
+    if (prev && prev !== name) pageScroll[prev] = window.scrollY;
+    curPage = name;
+    PAGES.forEach((p) => { const el = $("page-" + p); if (el) el.hidden = p !== name; });
+    document.querySelectorAll(".fx-navbtn").forEach((b) => {
+      if (b.getAttribute("data-page") === name) b.setAttribute("aria-current", "page");
+      else b.removeAttribute("aria-current");
+    });
+    FX.syncNavbarVisibility();
+
+    // 采样定时器只跟页面类型有关，已经在跑就复用，别每次切页都重建
+    const needDash = name === "dash";
+    if (needDash) {
+      if (!dashTimer) startDash();
+    } else {
+      stopDash();
+    }
+
+    // 先让页面切换完成再发请求；exec 是同步调用，放在同一帧里会让底栏点起来发滞
+    if (name === "conf" && !keepConfForm) {
+      requestAnimationFrame(() => { loadConf().catch(showLoadError); });
+    }
+    keepConfForm = false;
+    if (name === "apps") { loadApps(); }
+    if (name === "log") loadLog();
+    if (name === "settings") initFan();
+    window.scrollTo(0, pageScroll[name] || 0);
+
+    // 离开配置页时在后台保存未提交的改动。
+    // 不 await：保存要走 N 次 exec，等它完成再切页会让底栏点起来非常卡。
+    // 失败后 30 秒内不再自动重试，避免每次切页都触发一轮必然失败的写盘。
+    if (prev === "conf" && name !== "conf" && formMain
+        && Date.now() >= confSaveFailUntil
+        && (formMain.totalDirty > 0 || (formSf && formSf.dirtyCount > 0))) {
+      saveConf(true).catch(() => { /* 失败已在 saveConf 内提示 */ });
+    }
+  }
+  document.querySelectorAll(".fx-navbtn").forEach((b) => {
+    b.addEventListener("click", () => showPage(b.getAttribute("data-page")));
+  });
+  $("bTopSettings").addEventListener("click", () => showPage("settings"));
+  $("bDashRefresh").addEventListener("click", () => { refreshDash(); });
+
+  // 内核通道折叠：默认只显示 3 行，其余收起
+  // 环境入口：展开时才拉取并显示五项状态（模块 / 后端 / 引擎 / 内核 / 权限）
+  const bEnv = document.getElementById("bEnv");
+  const envBox = document.getElementById("envBox");
+  if (bEnv && envBox) {
+    bEnv.addEventListener("click", () => {
+      const open = envBox.hidden;
+      envBox.hidden = !open;
+      bEnv.setAttribute("aria-expanded", open ? "true" : "false");
+      if (open) refreshDash();
+    });
+  }
+  function updateEnv(j) {
+    const host = document.getElementById("envState");
+    if (!host || !envBox || envBox.hidden) return;
+    const env = j.env || {};
+    host.querySelectorAll(".fx-kstate__item").forEach((el) => {
+      const k = el.getAttribute("data-k");
+      const ok = env[k] === 1;
+      el.setAttribute("data-ok", ok ? "1" : "0");
+      const v = el.querySelector(".fx-kstate__v");
+      if (v) v.textContent = ok ? "正常" : "缺失";
+    });
+  }
+
+  const bKMore = document.getElementById("bKMore");
+  if (bKMore) {
+    bKMore.addEventListener("click", () => {
+      const more = document.querySelectorAll('#kState .fx-kstate__item[data-more="1"]');
+      if (!more.length) return;
+      const open = more[0].hidden;
+      more.forEach((el) => {
+        el.hidden = !open;
+        if (open) el.classList.add("fx-kstate__item--in");
+      });
+      bKMore.setAttribute("aria-expanded", open ? "true" : "false");
+      const label = document.getElementById("bKMoreLabel");
+      if (label) label.textContent = open ? "收起" : "展开更多";
+    });
+  }
+  $("bSettingsBack").addEventListener("click", () => showPage("dash"));
+
+  /* ---- 设置工具行 ---- */
+  const TOOL_ICONS = {
+    theme: '<svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 9 9 9 9 0 0 0-9-9Zm0 16V5a7 7 0 0 1 0 14Z"/></svg>',
+    wallpaper: '<svg viewBox="0 0 24 24"><path d="M4 4h16v16H4Zm2 2v8l3-3 3 3 3-4 3 4V6Z"/></svg>',
+    navbar: '<svg viewBox="0 0 24 24"><path d="M3 15h18v6H3Zm0-12h18v6H3Z"/></svg>',
+  };
+  /* ---- 壁纸 ---- */
+  $("bWallpaperPick").addEventListener("click", () => {
+    FX.pickWallpaper((url) => {
+      S.wallpaper = url; FX.saveSettings(S); applyUI(); FX.toast(FX.t("common.saved"));
+    });
+  });
+  $("bWallpaperClear").addEventListener("click", () => {
+    S.wallpaper = ""; FX.saveSettings(S); applyUI();
+  });
+
+  /* ---- 主题导入导出 ---- */
+  $("bThemeExport").addEventListener("click", async () => {
+    const json = FX.exportTheme();
+    try { await navigator.clipboard.writeText(json); FX.toast(FX.t("settings.exported")); }
+    catch (e) { FX.toast(json, 5000); }
+  });
+  $("bThemeImport").addEventListener("click", async () => {
+    const input = document.createElement("textarea");
+    input.className = "fx-textarea";
+    input.style.minHeight = "110px";
+    input.placeholder = FX.t("settings.importPh");
+    const ok = await FX.dialog({
+      title: FX.t("settings.import"), content: input, ok: FX.t("common.ok"), cancel: null,
+    });
+    if (!ok) return;
+    if (FX.importTheme(input.value)) {
+      S = FX.loadSettings(); applyUI(); syncSegState(); FX.toast(FX.t("common.saved"));
+    } else { FX.toast("JSON 无效", 2500); }
+  });
+
+  /* ---- 恢复默认 ---- */
+  $("bSettingsReset").addEventListener("click", async () => {
+    const ok = await FX.confirmDialog({ title: FX.t("settings.reset"), body: FX.t("settings.resetBody") });
+    if (!ok) return;
+    Object.keys(FX.DEFAULTS).forEach((k) => { S[k] = FX.DEFAULTS[k]; });
+    FX.saveSettings(S);
+    applyUI(); syncSegState();
+    FX.toast(FX.t("common.saved"));
+  });
+
+  /* ---- ksu 桥 ----
+   * 不同模块管理器的 exec 返回结构并不统一：
+   *   KernelSU / APatch : {errno:number, stdout, stderr}
+   *   WebUI-X / MMRL    : 可能给 {code} 或 {exitCode}，也可能直接给字符串
+   * 旧实现只认 errno:number，在 Magisk 系 WebUI 里一律抛「返回异常」，
+   * 表现为整页数据都是「—」。这里做宽容解析，并把无法识别时的原始
+   * 返回序列化进错误信息，方便一眼看出对方到底给了什么。
+   */
+  function execBridges() {
+    const out = [];
+    for (const c of [window.ksu, window.MMRL, window.mmrl, window.wxc]) {
+      if (c && typeof c.exec === "function" && out.indexOf(c) < 0) out.push(c);
+    }
+    // 独立 APK：原生桥用 su -c 执行，回调式异步；返回结构与 ksu.exec 一致
+    if (window.AndroidBridge && typeof window.AndroidBridge.execAsync === "function") {
+      if (!window.__fxExecWait) {
+        window.__fxExecWait = {};
+        window.__fxExecSeq = 0;
+        window.__fxExecCb = (id, data) => {
+          const cb = window.__fxExecWait[id];
+          if (cb) {
+            delete window.__fxExecWait[id];
+            cb(data);
+          }
+        };
+      }
+      out.push({
+        exec: (cmd) => new Promise((res) => {
+          const id = "e" + (++window.__fxExecSeq);
+          window.__fxExecWait[id] = res;
+          window.AndroidBridge.execAsync(cmd, id);
+        }),
+      });
+    }
+    return out;
+  }
+
+  /** 单次调用，返回 {stdout} 或抛出。bridgeUnusable 标记表示“这个桥给的数据
+   *  没法用”，调用方可以换下一个桥重试；普通错误（退出码非 0）不重试。 */
+  async function execOnce(bridge, cmd) {
+    let r = bridge.exec(cmd);
+    if (r && typeof r.then === "function") r = await r;
+
+    if (typeof r === "string") return r;
+    if (r == null) {
+      const e = new Error("执行接口返回空值（" + cmd + "）");
+      e.bridgeUnusable = true;
+      throw e;
+    }
+    if (typeof r !== "object") {
+      const e = new Error("执行接口返回 " + typeof r + "：" + String(r));
+      e.bridgeUnusable = true;
+      throw e;
+    }
+
+    const code =
+      typeof r.errno === "number" ? r.errno :
+      typeof r.code === "number" ? r.code :
+      typeof r.exitCode === "number" ? r.exitCode :
+      null;
+    const stdout = r.stdout != null ? String(r.stdout)
+                 : r.output != null ? String(r.output) : "";
+    const stderr = r.stderr != null ? String(r.stderr) : "";
+
+    if (code === null) {
+      if (stdout) return stdout;
+      let raw;
+      try { raw = JSON.stringify(r); } catch (e) { raw = String(r); }
+      const e = new Error("执行接口返回结构无法识别：" + raw.slice(0, 200));
+      e.bridgeUnusable = true;
+      throw e;
+    }
+    if (code !== 0) throw new Error(stderr.trim() || ("退出码 " + code));
+    return stdout;
+  }
+
+  async function execSh(cmd) {
+    const bridges = execBridges();
+    if (!bridges.length) {
+      throw new Error("未找到执行接口：请在 KernelSU / APatch / WebUI-X 等支持 webui 的管理器中打开本页");
+    }
+    let last = null;
+    for (const b of bridges) {
+      try {
+        return await execOnce(b, cmd);
+      } catch (e) {
+        last = e;
+        // 只有“桥不可用”才换下一个；命令本身失败（退出码非 0）立即上报，
+        // 避免把有副作用的命令在其他桥上再执行一遍
+        if (!e || !e.bridgeUnusable) throw e;
+      }
+    }
+    throw last;
+  }
+  /** 调用后端。args 原样作为独立参数传给 shell（内部负责加引号，
+   *  调用方不要再自己拼引号——曾因此拼出 ''name' '55'' 导致命令错乱、
+   *  保存静默失败却把脏标记清掉）。
+   *  stdout 可能混入杂音（某些管理器把 stderr 合并进来），逐行从后往前试解析。 */
+  async function call(action, ...args) {
+    let cmd = "sh /data/adb/modules/findingx/webui.sh " + action;
+    args.forEach((a) => { cmd += " '" + String(a) + "'"; });
+    const out = await execSh(cmd);
+    const lines = String(out || "").trim().split(/\r?\n/).filter((s) => s.trim());
+    for (let i = lines.length - 1; i >= 0; i--) {
+      let j;
+      try { j = JSON.parse(lines[i]); } catch (e) { continue; }
+      if (j && typeof j === "object") {
+        if (!j.ok) throw new Error(j.error || "后端返回失败");
+        return j;
+      }
+    }
+    throw new Error("后端未返回有效 JSON（" + (lines.length ? lines[lines.length - 1].slice(0, 160) : "空输出") + "）");
+  }
+
+  /* ---- 仪表盘 ---- */
+  function stopDash() {
+    if (dashTimer) { clearInterval(dashTimer); dashTimer = null; }
+    if (ringRaf) { cancelAnimationFrame(ringRaf); ringRaf = null; }
+  }
+  function startDash() {
+    // 幂等：已经在采样就不要重建定时器，否则每次切页都会多发一次 status
+    if (dashTimer) { if (curPage === "dash" && !ringRaf) ringLoop(); return; }
+    // 先让页面切过去再发请求（exec 在 WebUI 容器里是一次进程调用，同步排队会卡住首帧）
+    setTimeout(refreshDash, 16);
+    dashTimer = setInterval(refreshDash, 2000);
+    if (curPage === "dash") ringLoop();
+  }
+  function ringLoop() {
+    ringRaf = requestAnimationFrame(() => {
+      const wave = $("ringWave");
+      if (wave) {
+        ringPct += (ringTarget - ringPct) * 0.08;
+        wave.setAttribute("d", FX.waveRingPath(ringPct, performance.now()));
+      }
+      if (curPage === "dash" && ringRaf) ringLoop();
+    });
+  }
+
+  const B = (cls, text) => { const s = document.createElement("span"); s.className = "fx-badge fx-badge--" + cls; s.textContent = text; return s; };
+  function setBadge(id, cls, text) {
+    const el = $(id);
+    if (!el) return;
+    el.className = "fx-badge fx-badge--" + cls;
+    el.textContent = text;
+  }
+
+  function renderDash(j) {
+    const st = j.state || {};
+    lastState = st;
+    running = !!j.running;
+
+    setBadge("sRun", running ? "on" : "off", running ? "运行中" : "已停止");
+    setBadge("sEng", st.engaged ? "primary" : "off", st.engaged ? FX.t("dash.delivering") : FX.t("dash.idle"));
+    setBadge("sGate", st.overTemp ? "err" : "on", st.overTemp ? FX.t("dash.paused") : FX.t("dash.normal"));
+
+    $("mTemp").innerHTML = (st.temp != null && st.temp >= 0 ? st.temp : "—") + '<small>℃</small>';
+    // 温度上限来自 fxd 的 tempLimit：仪表盘直接显示，避免用户看不到门控阈值
+    const tempKey = $("mTemp").parentElement.querySelector(".fx-metric__k");
+    if (tempKey) {
+      tempKey.textContent = FX.t("dash.temp");
+    }
+    $("mCeil").textContent = st.ceilingLow ? FX.t("dash.ceilingLow") : FX.t("dash.ceilingOrig");
+    $("mFrames").textContent = st.frames != null ? st.frames : "—";
+    $("mEvents").textContent = st.events != null ? st.events : "—";
+    const setRing = (id, pct) => {
+      const el = $(id);
+      if (el) el.style.setProperty("--pct", String(Math.max(0, Math.min(100, pct))));
+    };
+    setRing("rcTemp", st.temp >= 0 ? st.temp : 0);
+    setRing("rcFrames", 66);
+    setRing("rcEvents", 33);
+
+    $("sTid").textContent = st.tid != null ? st.tid : "—";
+    $("sEr").textContent = (st.engages != null ? st.engages : "—") + " / " + (st.releases != null ? st.releases : "—");
+    $("sDev").textContent = j.ko.dev === "true" ? FX.t("dash.present") : FX.t("dash.absent");
+    $("sIe").textContent = j.ko.ifas_enable;
+    $("sEgp").textContent = j.ko.enable_gpu_policy === "1"
+      ? "1 · " + FX.t("dash.unlocked") : j.ko.enable_gpu_policy;
+    // 内核版本与刷入时识别的策略（customize.sh 写入）
+    const sKern = $("sKern");
+    if (sKern) sKern.textContent = (j.kernel || "?") + " · " + (j.kernelProfile || "?");
+    // 徽章状态点：1 = 正常/启用，0 = 未启用/缺失
+    const ks = $("kState");
+    const setK = (k, ok) => {
+      if (!ks) return;
+      const el = ks.querySelector('[data-k="' + k + '"]');
+      if (el) el.setAttribute("data-ok", ok ? "1" : "0");
+    };
+    setK("dev", j.ko.dev === "true");
+    setK("ie", j.ko.ifas_enable === "1");
+    setK("egp", j.ko.enable_gpu_policy === "1");
+    setK("tid", st.tid != null && st.tid > 0);
+    setK("er", !!st.engaged);
+    setK("ceil", !st.ceilingLow);
+
+
+    updateEnv(j);
+
+    const busy = typeof st.busy === "number" ? st.busy : null;
+    if (busy !== null) {
+      ringTarget = Math.max(0, Math.min(100, busy)) / 100;
+      $("ringVal").textContent = busy;
+      $("ringSub").textContent = FX.t("dash.busy") + " · " +
+        (st.engaged ? FX.t("dash.delivering") : FX.t("dash.idle"));
+    } else {
+      ringTarget = 0;
+      $("ringVal").textContent = "—";
+      $("ringSub").textContent = FX.t("dash.busy");
+    }
+  }
+
+  let connFailStreak = 0;
+  async function refreshDash() {
+    try {
+      const j = await call("status");
+      renderDash(j);
+      connFailStreak = 0;
+      hideConnError();
+    } catch (e) {
+      // 连续两次失败才亮横幅：单次超时/抖动不弹，避免横幅闪一下又消失
+      connFailStreak++;
+      if (connFailStreak >= 2) showConnError(e);
+    }
+  }
+
+  /* ---- 连接错误横幅 ---- */
+  function showConnError(e) {
+    const box = $("connErr");
+    if (!box) return;
+    box.hidden = false;
+    $("connErrMsg").textContent = e && e.message ? e.message : String(e);
+    $("connErrDiag").textContent = diagnoseBridge();
+  }
+  function hideConnError() {
+    const box = $("connErr");
+    if (box && !box.hidden) box.hidden = true;
+  }
+  /** 把当前环境能看到的执行接口列举出来，便于判断是哪个管理器 */
+  function diagnoseBridge() {
+    const found = [];
+    if (window.ksu && typeof window.ksu.exec === "function") found.push("ksu.exec");
+    if (window.MMRL && typeof window.MMRL.exec === "function") found.push("MMRL.exec");
+    if (window.mmrl && typeof window.mmrl.exec === "function") found.push("mmrl.exec");
+    if (window.wxc && typeof window.wxc.exec === "function") found.push("wxc.exec");
+    return found.length ? ("已检测到：" + found.join("、")) : "未检测到任何 exec 接口";
+  }
+
+  /* ---- 配置 ----
+   * 表单视图为主：按 schema 渲染 24 个配置项，原地改值（保留注释与键顺序）。
+   * 源码视图保留，用于查看注释原文或粘贴整份配置。
+   */
+  const CONF_SCHEMA = [
+    {
+      title: "引擎", items: [
+        { key: "ENABLED", type: "toggle", label: "启用 IFAS 引擎",
+          desc: "关闭后只运行 SF 引擎，service.sh 不拉起 fxd" },
+        { key: "TARGET_FPS", type: "number", label: "目标帧率", desc: "事件节奏基准", min: 24, max: 240, step: 1, unit: "fps" },
+        { key: "SAMPLE_MS", type: "number", label: "采样周期", desc: "越小越及时，也越费电", min: 4, max: 100, step: 1, unit: "ms" },
+    { key: "LEVEL", type: "number", label: "性能档位", desc: "1 性能优先 / 2 均衡 / 3 轻度节能 / 4 明显节能；应用页可单独覆盖", min: 1, max: 4, step: 1 },
+      ],
+    },
+    {
+      title: "负载判定", items: [
+        { key: "BUSY_HIGH", type: "range", label: "升频阈值", desc: "整机 CPU 占用（非空闲占比，与 PerfDog 同口径）达到该值开始投递帧事件", min: 5, max: 100, step: 1, unit: "%" },
+        { key: "BUSY_LOW", type: "range", label: "释放阈值", desc: "低到该值并连续确认后停止投递。整机口径下建议 8-15", min: 0, max: 90, step: 1, unit: "%" },
+        { key: "RELEASE_CONFIRM", type: "number", label: "释放确认拍数", desc: "连续多少拍低于释放阈值才松手；太小会让频率反复甩", min: 1, max: 30, step: 1 },
+        { key: "COOLDOWN_MS", type: "number", label: "冷却期", desc: "一次释放后多久才允许再次升频", min: 0, max: 5000, step: 50, unit: "ms" },
+      ],
+    },
+    {
+      title: "内核通道", items: [
+        { key: "ENABLE_GPU_POLICY", type: "toggle", label: "解锁 GPU 策略",
+          desc: "enable_gpu_policy。反汇编确认它有真实读取点，默认 0 时 GPU 事件全部无效" },
+        { key: "ENABLE_GPU_EVENTS", type: "toggle", label: "发送 GPU 帧事件",
+          desc: "真机实测会与厂商 HAL 互搏（SOC 107.8℃），默认关闭" },
+        { key: "IDENT", type: "hex", label: "identifier", desc: "固定值复用同一 buffer，避免内核 25 项防泄漏瞬断" },
+      ],
+    },
+    {
+      title: "温度门控", items: [
+        { key: "TEMP_LIMIT", type: "range", label: "上限温度", desc: "达到即停止升频并按下一项压制频率上限；别设成温度曲线中位值，否则门控会反复跨线", min: 40, max: 100, step: 1, unit: "℃" },
+        { key: "TEMP_RESUME", type: "range", label: "恢复温度", desc: "降到该值以下才恢复升频（应比上限低 8℃ 左右）", min: 30, max: 95, step: 1, unit: "℃" },
+        { key: "TEMP_CEILING", type: "number", label: "超温时频率上限", desc: "原最高频的百分比。压得太狠会直接掉帧，85 是较温和的档位", min: 20, max: 100, step: 5, unit: "%" },
+      ],
+    },
+    {
+      title: "目标与其他", items: [
+        { key: "TARGET_APPS", type: "apps", label: "目标应用", desc: "点击右侧按钮进入列表勾选；全部取消 = 全局模式（tid=1）" },
+        { key: "SCAN_MS", type: "number", label: "目标扫描周期", desc: "查找前台进程的间隔", min: 200, max: 10000, step: 100, unit: "ms" },
+      ],
+    },
+
+    /* ---- 以下直接读写 /sys/module/ifas/parameters（改完立即生效，重启丢失）----
+       ifas_enable 与 enable_gpu_policy 不在此列：由 fxd 启动时接管并负责还原。 */
+    {
+      title: "内核 · CPU 负载门控", advanced: true, items: [
+        { key: "cpu_loading_enable", source: "param", type: "toggle", label: "启用 CPU 负载门控",
+          desc: "厂商默认 1。关掉后升降频完全由 jank 计数驱动" },
+        { key: "cpu_loading_high", source: "param", type: "range", label: "升频负载阈值",
+          desc: "高于该负载才升频。厂商默认 100 = 永远不触发，等于废掉门控", min: 0, max: 100, step: 1, unit: "%" },
+        { key: "cpu_loading_low", source: "param", type: "range", label: "降频负载阈值",
+          desc: "低于该负载才降频。厂商默认 0 = 永远不降", min: 0, max: 100, step: 1, unit: "%" },
+        { key: "scaling_cur_freq_enable", source: "param", type: "toggle", label: "按当前频率缩放",
+          desc: "以 scaling_cur_freq 为基准计算步进（而非 max_freq）" },
+        { key: "rescue_freq_level_up", source: "param", type: "number", label: "救援升频档数", desc: "jank 时一次性跳几档", min: 0, max: 20, step: 1 },
+        { key: "rescue_freq_level_down", source: "param", type: "number", label: "救援降频档数", desc: "连续正常帧后回落几档", min: 0, max: 20, step: 1 },
+      ],
+    },
+    {
+      title: "内核 · 帧判定", advanced: true, items: [
+        { key: "fixed_target_fps", source: "param", type: "number", label: "固定目标帧率",
+          desc: "内核用于换算帧周期的目标值，≤29 会被钳到 60", min: 0, max: 240, step: 1, unit: "fps" },
+        { key: "normal_frame_keep_count", source: "param", type: "number", label: "正常帧保留数", desc: "判定为正常帧需要连续多少帧", min: 0, max: 240, step: 1 },
+        { key: "jank_frame_keep_count", source: "param", type: "number", label: "jank 帧保留数", desc: "jank 判定的统计窗口帧数", min: 0, max: 240, step: 1 },
+        { key: "jank_frame_delta", source: "param", type: "number", label: "jank 判定阈值", desc: "帧时长超出目标多少算一次 jank", min: 0, max: 500, step: 1, unit: "ms" },
+        { key: "ifas_detect_cpu_jank", source: "param", type: "toggle", label: "检测 CPU 侧 jank", desc: "开启后 CPU 通道也参与 jank 统计" },
+        { key: "delay_num_frame", source: "param", type: "number", label: "自动释放延迟",
+          desc: "停止喂事件后多少帧触发降频；<120 会被钳到 120（默认 300 ≈ 5s@60fps）", min: 120, max: 3000, step: 10, unit: "帧" },
+        { key: "single_frame_boost", source: "param", type: "number", label: "单帧冲刺频率", desc: "遇到单帧超时时的冲击频率", min: 0, max: 5000, step: 50, unit: "MHz" },
+        { key: "single_frame_up", source: "param", type: "toggle", label: "启用单帧冲刺", desc: "允许因单帧超时直接拉高一次" },
+      ],
+    },
+    {
+      title: "内核 · 步进系数", advanced: true, items: [
+        { key: "scaling_a", source: "param", type: "number", label: "缩放系数 A", desc: "负载→频率映射的乘数项", min: 0, max: 2000, step: 1 },
+        { key: "scaling_b", source: "param", type: "number", label: "缩放系数 B", desc: "负载→频率映射的加数项", min: 0, max: 1000, step: 1 },
+        { key: "scaling_c", source: "param", type: "number", label: "缩放系数 C", desc: "步长的除数项", min: 0, max: 100, step: 1 },
+        { key: "target_scaling", source: "param", type: "number", label: "目标缩放", desc: "目标频率的整体缩放因子", min: 0, max: 100, step: 1 },
+        { key: "load_scaling_x", source: "param", type: "number", label: "负载缩放 X", desc: "负载值的横向缩放", min: 0, max: 100, step: 1 },
+        { key: "load_scaling_y", source: "param", type: "number", label: "负载缩放 Y", desc: "负载值的纵向缩放", min: 0, max: 100, step: 1 },
+        { key: "load_reset", source: "param", type: "toggle", label: "负载重算", desc: "每次评估前是否重置累计负载" },
+      ],
+    },
+    {
+      title: "内核 · GPU 策略", advanced: true, items: [
+        { key: "gpu_loading_high", source: "param", type: "range", label: "GPU 升频阈值", desc: "默认 100 = 不触发", min: 0, max: 100, step: 1, unit: "%" },
+        { key: "gpu_loading_low", source: "param", type: "range", label: "GPU 降频阈值", desc: "默认 0 = 不降", min: 0, max: 100, step: 1, unit: "%" },
+        { key: "gpu_stepup_scaling", source: "param", type: "range", label: "GPU 升频步长", desc: "每次升频跨越的档位比例", min: 0, max: 100, step: 1, unit: "%" },
+        { key: "gpu_stepdown_scaling", source: "param", type: "range", label: "GPU 降频步长", desc: "每次降频跨越的档位比例", min: 0, max: 100, step: 1, unit: "%" },
+        { key: "gpu_frame_match_count", source: "param", type: "number", label: "GPU 帧匹配计数", desc: "参与 GPU 策略的连续帧数", min: 0, max: 240, step: 1 },
+        { key: "gpu_frame_match_count_gate", source: "param", type: "number", label: "GPU 帧匹配门限", desc: "达到多少帧才允许调频", min: 0, max: 240, step: 1 },
+        { key: "gpu_max_pwrlevel_ceiling", source: "param", type: "number", label: "GPU 最高档位上限", desc: "0 = 不限制，数值越小频率上限越低", min: 0, max: 64, step: 1 },
+        { key: "rescue_gpu_level_up", source: "param", type: "number", label: "GPU 救援升档", desc: "jank 时一次跳几档", min: 0, max: 20, step: 1 },
+        { key: "rescue_gpu_level_down", source: "param", type: "number", label: "GPU 救援降档", desc: "回落时一次降几档", min: 0, max: 20, step: 1 },
+      ],
+    },
+    {
+      title: "内核 · 用户态频率接受", advanced: true, items: [
+        { key: "accept_userset_freq_max", source: "param", type: "toggle", label: "接受用户态最高频", desc: "允许外部写入的 max_freq 生效" },
+        { key: "accept_userset_freq_min", source: "param", type: "toggle", label: "接受用户态最低频", desc: "允许外部写入的 min_freq 生效" },
+        { key: "accept_userset_gpu_freq_max", source: "param", type: "toggle", label: "接受 GPU 最高档", desc: "允许外部写入的 GPU 上限生效" },
+        { key: "accept_userset_gpu_freq_min", source: "param", type: "toggle", label: "接受 GPU 最低档", desc: "允许外部写入的 GPU 下限生效" },
+        { key: "ifas_log_enable", source: "param", type: "toggle", label: "内核日志", desc: "打开后 dmesg 会有 IFAS 调试输出，刷得很快" },
+      ],
+    },
+  ];
+
+  const SF_SCHEMA = [
+    {
+      title: "SF 引擎", items: [
+        { key: "SF_ENABLED", type: "toggle", label: "启用 SF 引擎", desc: "关闭后开机不写任何 debug.sf.* 属性" },
+        { key: "SF_GL_BACKPRESSURE", type: "toggle", label: "合成背压", desc: "把集中丢帧摊平为均匀轻微延迟（低风险）" },
+        { key: "SF_PREDICTIVE_BACKPRESSURE", type: "toggle", label: "预测式背压", desc: "提前一帧预判，效果优于普通背压（Android 13+）" },
+        { key: "SF_LAYER_CACHING", type: "toggle", label: "图层缓存", desc: "缓存未变化图层，减少每帧重复合成开销" },
+        { key: "SF_FRAME_RATE_OVERRIDE", type: "toggle", label: "帧率覆盖", desc: "让 SF 按内容决定帧率（中风险，默认开）" },
+        { key: "SF_FRAME_RATE_MULTIPLE_THRESHOLD", type: "number", label: "帧率倍数阈值", desc: "仅在上项开启时生效，0 = 不设", min: 0, max: 100, step: 1 },
+        { key: "SF_IDLE_TIMER_MS", type: "number", label: "空闲计时", desc: "0 = 系统默认", min: 0, max: 10000, step: 100, unit: "ms" },
+        { key: "SF_LATCH_UNSIGNALED", type: "toggle", label: "不等 vsync 提交", desc: "降低约一帧延迟，可能撕裂（中高风险）" },
+      ],
+    },
+  ];
+
+  let confText = { main: "", sf: "" };
+  let koParams = {};          // /sys/module/ifas/parameters 的实时值
+  let formMain = null, formSf = null;
+
+  function dirtyTotal() {
+    return (formMain ? formMain.totalDirty : 0) + (formSf ? formSf.dirtyCount : 0);
+  }
+
+  function updateSaveBar() {
+    const n = dirtyTotal();
+    const bar = $("saveBar");
+    if (!bar) return;
+    bar.classList.toggle("fx-show", n > 0);
+    bar.setAttribute("aria-hidden", n > 0 ? "false" : "true");
+    $("saveBarText").textContent = n > 0 ? ("有 " + n + " 项改动未保存") : "";
+    const st = $("confStatus");
+    if (st) st.textContent = n > 0 ? "" : (confText.main ? "已同步" : "");
+  }
+
+  function buildForms() {
+    const host = $("confFormHost");
+    host.innerHTML = "";
+    formMain = FX.configForm({
+      text: confText.main, schema: CONF_SCHEMA, params: koParams,
+      onChange: updateSaveBar,
+      onOpenApps: () => showPage("apps"),
+    });
+    formSf = FX.configForm({
+      text: confText.sf, schema: SF_SCHEMA,
+      onChange: updateSaveBar,
+    });
+    const wrap = document.createElement("div");
+    wrap.appendChild(formMain.el);
+    if (Object.keys(koParams).length) {
+      const note = document.createElement("p");
+      note.className = "fx-micro fx-dim";
+      note.style.cssText = "padding-inline:4px;margin:-4px 0 8px";
+      note.textContent = "直接读写 /sys/module/ifas/parameters/：改动立即生效，并保存到 /data/adb/findingx/kernel_params.conf，开机由守护重新应用。";
+      wrap.appendChild(note);
+    }
+    wrap.appendChild(formSf.el);
+    host.appendChild(wrap);
+    updateSaveBar();
+  }
+
+  function sectionLabel(text) {
+    const h = document.createElement("h2");
+    h.className = "fx-section";
+    h.textContent = text;
+    return h;
+  }
+
+  /** 拉取两份配置 + 内核参数。参数读不到时整组自动隐藏（不同 ko 参数集不同）。
+   *  加序号防重入：快速切页会并发触发多次加载，旧请求的结果必须丢弃，
+   *  否则会把刚渲染好的表单又重建一遍（表现为闪一下、更差的会卡顿）。 */
+  let confLoadSeq = 0;
+  async function loadConf() {
+    const seq = ++confLoadSeq;
+    // 一次拿到配置 + 参数。WebView 的 exec 是同步阻塞的，
+    // 原来 read_main/read_sf/params 三次调用会把切到配置页的动作拖慢数百毫秒。
+    const j = await call("all");
+    const main = FX.b64decode(j.main);
+    const sf = FX.b64decode(j.sf);
+    const params = j.params || {};
+    if (seq !== confLoadSeq) return;   // 已有更新的加载请求，丢弃本次
+    confText.main = main;
+    confText.sf = sf;
+    koParams = params;
+    buildForms();
+    updateAppsButton();   // 表单重建后同步「已选 N 个应用」
+  }
+  function showLoadError(e) {
+    FX.toast("加载失败：" + e.message, 3000);
+    FX.renderState($("confFormHost"), "error", {
+      title: FX.t("state.error"), body: e.message, onRetry: () => loadConf().catch(showLoadError),
+    });
+  }
+
+  /** 保存：配置走文件，内核参数逐个写 sysfs（顺序写，失败单独报告） */
+  async function saveConf(silent) {
+    if (!formMain && !formSf) return;
+    const mainKeys = formMain ? Array.from(formMain.dirtyKeys) : [];
+    const sfKeys = formSf ? Array.from(formSf.dirtyKeys) : [];
+    const paramChanges = formMain ? formMain.paramChanges() : [];
+    if (!mainKeys.length && !sfKeys.length && !paramChanges.length) {
+      if (!silent) FX.toast("没有改动");
+      return;
+    }
+
+    let confOk = 0;
+    const confFail = [];
+    const paramFail = [];
+
+    /* 1.11.0：整文件写入（一次 exec）优先。
+       逐键写 58 次会把保存/切页拖到几秒，每次还有失败概率。
+       整份 base64 约 4-5KB；万一管理器截断，回退逐键保证兼容。 */
+    async function writeWhole(action, form, dirtySet, names) {
+      if (!names.length) return;
+      try {
+        await call(action, FX.b64encode(form.serialize()));
+        names.forEach((k) => dirtySet.delete(k));
+        confOk += names.length;
+      } catch (e) {
+        for (const k of names) {
+          const want = String(form.value(k) ?? "");
+          try {
+            const r = await call("set_conf",
+              action === "save_main" ? "findingx.conf" : "sf.conf", k, want);
+            if (String(r.value).trim() !== want.trim()) {
+              throw new Error("回读不一致：" + r.value);
+            }
+            dirtySet.delete(k);
+            confOk++;
+          } catch (e2) { confFail.push(k); }
+        }
+      }
+    }
+
+    await writeWhole("save_main", formMain, formMain.dirtyKeys, mainKeys);
+    await writeWhole("save_sf", formSf, formSf.dirtyKeys, sfKeys);
+
+    /* 内核参数：一次 param_set_many 写完（35 项 ≈ 700 字节） */
+    if (paramChanges.length) {
+      try {
+        const pairs = paramChanges.map(([k, v]) => k + "=" + v).join(",");
+        await call("param_set_many", pairs);
+        paramChanges.forEach(([k]) => formMain.paramDirty.delete(k));
+      } catch (e) {
+        paramChanges.forEach(([k]) => paramFail.push(k));
+      }
+    }
+
+    document.querySelectorAll(".fx-confrow--dirty").forEach((r) => {
+      const k = r.getAttribute("data-key");
+      const isParam = r.getAttribute("data-source") === "param";
+      if (isParam && paramFail.indexOf(k) >= 0) return;
+      if (!isParam && confFail.indexOf(k) >= 0) return;
+      r.classList.remove("fx-confrow--dirty");
+    });
+    updateSaveBar();
+
+    const parts = [];
+    if (confOk) parts.push("配置 " + confOk + " 项");
+    if (paramChanges.length - paramFail.length) parts.push("内核参数 " + (paramChanges.length - paramFail.length) + " 项");
+    if (parts.length && !silent) FX.toast("已保存：" + parts.join("、"), 2400);
+    const fails = confFail.concat(paramFail);
+    if (fails.length) {
+      confSaveFailUntil = Date.now() + 30000;
+      FX.toast("写入失败（已保留标记）：" + fails.join(", "), 4500);
+    }
+  }
+
+  $("bConfSave").addEventListener("click", saveConf);
+  $("bConfDiscard").addEventListener("click", async () => {
+    const ok = await FX.confirmDialog({
+      title: FX.t("conf.discard"), body: "放弃后重新从设备读取配置与内核参数。",
+    });
+    if (!ok) return;
+    $("saveBar").classList.remove("fx-show");
+    loadConf().then(() => FX.toast("已重新加载")).catch(showLoadError);
+  });
+    $("bConfReload").addEventListener("click", () => {
+    loadConf().then(() => FX.toast("已重新加载")).catch(showLoadError);
+  });
+
+  /* ---- 目标应用二级页 ----
+   * 勾选立即写文件（set_conf），写完回读；与配置页的“保存”按钮解耦，
+   * 避免用户以为还要再点一次保存。 */
+  let appsAll = [];
+  let appsSel = new Set();
+
+  function appsValue() {
+    const m = confText.main.match(/^TARGET_APPS=(.*)$/m);
+    return m ? m[1].trim() : "";
+  }
+
+  async function loadApps() {
+    const host = $("appsHost");
+    host.innerHTML = "";
+    if (!confText.main) {
+      try {
+        const j = await call("read_main");
+        confText.main = FX.b64decode(j.b64);
+      } catch (e) { /* 下面统一报错 */ }
+    }
+    appsSel = new Set(appsValue().split(/[\s,]+/).filter(Boolean));
+    appLevels = parseAppProfiles();
+    $("appsCount").textContent = String(appsSel.size);
+    try {
+      const j = await call("list_apps");
+      appsAll = j.apps || [];
+    } catch (e) {
+      FX.renderState(host, "error", {
+        title: FX.t("state.error"), body: e.message, onRetry: loadApps,
+      });
+      return;
+    }
+    renderApps();
+  }
+
+  /* ---- 应用级性能档位（0 = 跟随全局） ---- */
+  let appLevels = {};   // pkg -> 0..4
+
+  const APP_LEVEL_NAMES = { 0: "跟随", 1: "性能", 2: "均衡", 3: "节能", 4: "省电" };
+
+  function parseAppProfiles() {
+    const m = confText.main.match(/^APP_PROFILES=(.*)$/m);
+    const map = {};
+    if (m && m[1].trim()) {
+      m[1].split(",").forEach((item) => {
+        const parts = item.split(":");
+        if (parts[0] && parts[0].trim()) {
+          map[parts[0].trim()] = parseInt(parts[1], 10) || 0;
+        }
+      });
+    }
+    return map;
+  }
+
+  async function cycleAppLevel(pkg) {
+    const cur = appLevels[pkg] || 0;
+    const next = (cur + 1) % 5;   // 跟随 -> 性能 -> 均衡 -> 节能 -> 省电 -> 跟随
+    try {
+      const r = await call("set_app_level", pkg, String(next));
+      const val = String(r.value || "");
+      const esc = pkg.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const m = val.match(new RegExp(esc + ":([0-9])"));
+      const got = m ? parseInt(m[1], 10) : 0;
+      if (got !== next) throw new Error("回读不一致");
+      appLevels[pkg] = next;
+      if (/^APP_PROFILES=/m.test(confText.main)) {
+        confText.main = confText.main.replace(/^APP_PROFILES=.*$/m, "APP_PROFILES=" + val);
+      } else {
+        confText.main += "\nAPP_PROFILES=" + val + "\n";
+      }
+      const row = document.querySelector('.fx-optrow[data-pkg="' + CSS.escape(pkg) + '"]');
+      if (row) {
+        const btn = row.querySelector("button");
+        if (btn) btn.textContent = APP_LEVEL_NAMES[next] || "跟随";
+      }
+    } catch (e) {
+      FX.toast("档位写入失败：" + e.message, 3000);
+    }
+  }
+
+  function buildAppRow(pkg) {
+    const row = document.createElement("label");
+    row.className = "fx-optrow";
+    row.setAttribute("data-pkg", pkg);
+    const txt = document.createElement("div");
+    txt.className = "fx-optrow__text";
+    const lbl = document.createElement("div");
+    lbl.className = "fx-label";
+    lbl.textContent = pkg;
+    txt.appendChild(lbl);
+    const lv = appLevels[pkg] || 0;
+    const lvBtn = document.createElement("button");
+    lvBtn.type = "button";
+    lvBtn.className = "fx-btn fx-btn--tonal fx-btn--sm";
+    lvBtn.textContent = APP_LEVEL_NAMES[lv] || "跟随";
+    lvBtn.title = "点击切换性能档位";
+    lvBtn.onclick = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      cycleAppLevel(pkg);
+    };
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.checked = appsSel.has(pkg);
+    cb.onchange = () => toggleApp(pkg, cb.checked);
+    row.appendChild(txt);
+    row.appendChild(lvBtn);
+    row.appendChild(cb);
+    return row;
+  }
+
+  function applyAppsFilter(card) {
+    const q = ($("inAppSearch").value || "").trim().toLowerCase();
+    card.querySelectorAll(".fx-optrow").forEach((row) => {
+      const pkg = row.getAttribute("data-pkg") || "";
+      row.style.display = (!q || pkg.toLowerCase().indexOf(q) >= 0) ? "" : "none";
+    });
+  }
+
+  /** 列表只构建一次；搜索只切换 display，不重建 DOM（应用多时重建会卡） */
+  function renderApps() {
+    const host = $("appsHost");
+    let card = host.querySelector(".fx-card");
+    if (!card) {
+      host.innerHTML = "";
+      if (!appsAll.length) {
+        FX.renderState(host, "empty", { title: "未读取到已安装应用" });
+        return;
+      }
+      card = document.createElement("div");
+      card.className = "fx-card fx-card--tight";
+      appsAll.forEach((pkg) => card.appendChild(buildAppRow(pkg)));
+      host.appendChild(card);
+    }
+    applyAppsFilter(card);
+  }
+
+  async function toggleApp(pkg, on) {
+    const next = new Set(appsSel);
+    if (on) next.add(pkg); else next.delete(pkg);
+    const val = Array.from(next).join(",");
+    try {
+      const r = await call("set_conf", "findingx.conf", "TARGET_APPS", val);
+      if (String(r.value).trim() !== val.trim()) {
+        throw new Error("回读不一致：" + r.value);
+      }
+      appsSel = next;
+      if (/^TARGET_APPS=/m.test(confText.main)) {
+        confText.main = confText.main.replace(/^TARGET_APPS=.*$/m, "TARGET_APPS=" + val);
+      } else {
+        confText.main += "\nTARGET_APPS=" + val + "\n";
+      }
+      $("appsCount").textContent = String(appsSel.size);
+    } catch (e) {
+      FX.toast("写入失败：" + e.message, 3000);
+      const row = document.querySelector('.fx-optrow[data-pkg="' + CSS.escape(pkg) + '"]');
+      if (row) {
+        const cb = row.querySelector('input[type="checkbox"]');
+        if (cb) cb.checked = appsSel.has(pkg);
+      }
+    }
+  }
+
+  function updateAppsButton() {
+    const row = document.querySelector('.fx-confrow[data-key="TARGET_APPS"]');
+    const btn = row && row.querySelector("button");
+    if (btn) {
+      btn.textContent = appsSel.size ? "已选 " + appsSel.size + " 个应用" : "选择应用";
+    }
+  }
+
+  $("bAppsBack").addEventListener("click", () => {
+    // 只有配置页真的加载过才保留表单；否则从应用页返回会是一片空白
+    keepConfForm = !!(formMain || formSf);
+    showPage("conf");
+    updateAppsButton();
+  });
+  $("inAppSearch").addEventListener("input", renderApps);
+
+  /* ---- 日志 ---- */
+  let curLog = "fxd";
+  let logErrOnly = false;
+  document.querySelectorAll("[data-log]").forEach((b) => {
+    b.addEventListener("click", () => {
+      document.querySelectorAll("[data-log]").forEach((x) => {
+        x.classList.remove("fx-on"); x.setAttribute("aria-pressed", "false");
+      });
+      b.classList.add("fx-on"); b.setAttribute("aria-pressed", "true");
+      curLog = b.getAttribute("data-log");
+      loadLog();
+    });
+  });
+  $("bLogMore").addEventListener("click", () => {
+    const pre = document.querySelector("#logHost pre.fx-log");
+    FX.menu($("bLogMore"), [
+      {
+        label: "复制日志",
+        onSelect: async () => {
+          if (!pre) { FX.toast(FX.t("log.empty"), 2000); return; }
+          try { await navigator.clipboard.writeText(pre.textContent); FX.toast(FX.t("settings.exported")); }
+          catch (e) { FX.toast("复制失败", 2500); }
+        },
+      },
+      { label: "仅看错误行", checked: logErrOnly, onSelect: () => { logErrOnly = !logErrOnly; loadLog(); } },
+      { label: FX.t("log.refresh"), onSelect: () => loadLog() },
+    ]);
+  });
+
+  let logCache = "";
+
+  async function loadLog() {
+    const host = $("logHost");
+    // 已有日志在显示时不重建：只换文本，避免每次切页/刷新闪一下
+    const hasPre = !!host.querySelector("pre.fx-log");
+    if (!hasPre) {
+      host.innerHTML = "";
+      host.appendChild(FX.stateView("loading", { title: FX.t("state.loading") }));
+    }
+    try {
+      const j = await call("log", curLog);
+      const text = FX.b64decode(j.b64);
+      if (!text.trim()) {
+        logCache = "";
+        if (!hasPre) {
+          host.innerHTML = "";
+          host.appendChild(FX.stateView("empty", { title: FX.t("log.empty") }));
+        }
+        return;
+      }
+      logCache = text;
+      renderLogText();
+    } catch (e) {
+      if (!hasPre) {
+        FX.renderState(host, "error", { title: FX.t("state.error"), body: e.message, onRetry: loadLog });
+      }
+    }
+  }
+
+  /** 按错误过滤 + 关键词过滤渲染缓存内容；输入时不重新请求 */
+  function renderLogText() {
+    const host = $("logHost");
+    let pre = host.querySelector("pre.fx-log");
+    if (!pre) {
+      host.innerHTML = "";
+      pre = document.createElement("pre");
+      pre.className = "fx-log";
+      pre.tabIndex = 0;
+      host.appendChild(pre);
+    }
+    let lines = (logCache || "").split("\n");
+    if (logErrOnly) {
+      lines = lines.filter((l) => /error|fail|错误|失败|EPERM|denied|超温/i.test(l));
+    }
+    const kwInput = $("inLogFilter");
+    const kw = (kwInput && kwInput.value || "").trim().toLowerCase();
+    if (kw) {
+      lines = lines.filter((l) => l.toLowerCase().indexOf(kw) >= 0);
+    }
+    if (!lines.length) {
+      pre.textContent = logErrOnly || kw ? "（无匹配行）" : "";
+    } else {
+      pre.textContent = lines.join("\n");
+    }
+  }
+
+  const inLogFilter = $("inLogFilter");
+  if (inLogFilter) {
+    inLogFilter.addEventListener("input", () => {
+      if (logCache) renderLogText();
+    });
+  }
+
+  /* ---- FAQ ---- */
+  function renderFaq() {
+    const zh = [
+      { q: "界面风格为什么每次都不一样？", a: "每次进入 WebUI 会从 60 套设计语言中随机挑一套（含默认），不再提供手动选择。" },
+      { q: "改了 SF 配置为什么没生效？", a: "debug.sf.* 属性只在 SurfaceFlinger 启动时读取一次，保存后需重启设备。" },
+      { q: "停止引擎会改内核状态吗？", a: "停止即还原：ifas_enable / enable_gpu_policy / 频率上限都写回备份原值。" },
+      { q: "温度到多少会压频？", a: "默认不压（TEMP_LIMIT=0），温度交给系统热节流；需要保护时在配置里填回 TEMP_LIMIT 与 TEMP_STAGES。" },
+      { q: "SF 通道要不要开？", a: "只有 6.18 内核的 ifas 模块带 0x4040672d，默认关闭；旧内核上该调用会直接失败。" },
+      { q: "守护崩溃了怎么办？", a: "启动时自动还原上次残留备份；也可手动执行 sh /data/adb/modules/findingx/bin/fx.sh recover。" },
+    ];
+    const en = [
+      { q: "Why does the UI style change every time?", a: "Each WebUI launch picks one of 60 design languages at random (default included). Manual selection was removed." },
+      { q: "Why does my SF config change have no effect?", a: "debug.sf.* properties are read once when SurfaceFlinger starts; reboot after saving." },
+      { q: "Does stopping the engine change kernel state?", a: "Stopping restores everything: ifas_enable, enable_gpu_policy and freq ceilings are written back from backup." },
+      { q: "At what temperature does it throttle?", a: "None by default (TEMP_LIMIT=0) — the system thermal governor handles it. Fill in TEMP_LIMIT / TEMP_STAGES to re-enable." },
+      { q: "Should I enable the SF channel?", a: "Only 6.18 kernels ship ifas with 0x4040672d. It stays off by default; older kernels fail the call." },
+      { q: "What if the daemon crashes?", a: "It restores leftover backups on next start. Manual fallback: sh /data/adb/modules/findingx/bin/fx.sh recover" },
+    ];
+    FX.accordion($("faqHost"), document.documentElement.lang.startsWith("zh") ? zh : en);
+  }
+
+  /* ---- 配置页搜索：命中高级组时自动展开 ---- */
+  function wireConfSearch() {
+    const input = $("inConfSearch");
+    const host = $("confFormHost");
+    if (!input || !host) return;
+    const apply = () => {
+      const q = input.value.trim().toLowerCase();
+      host.querySelectorAll(".fx-confrow").forEach((row) => {
+        row.hidden = q !== "" && !row.textContent.toLowerCase().includes(q);
+      });
+      host.querySelectorAll("details.fx-adv").forEach((det) => {
+        const any = Array.from(det.querySelectorAll(".fx-confrow")).some((r) => !r.hidden);
+        det.open = q !== "" && any;
+      });
+      // 普通分组标题：整组没有可见行时一起隐藏
+      host.querySelectorAll("h2.fx-section").forEach((h) => {
+        let node = h.nextElementSibling;
+        let any = false;
+        while (node && !node.classList.contains("fx-section")) {
+          if (node.matches && node.matches(".fx-card")) {
+            if (node.querySelector(".fx-confrow:not([hidden])")) {
+              any = true;
+              break;
+            }
+          }
+          node = node.nextElementSibling;
+        }
+        h.hidden = q !== "" && !any;
+      });
+    };
+    input.addEventListener("input", apply);
+    input.addEventListener("search", apply);
+  }
+
+  /* ---- 设置搜索 ---- */
+  function wireSettingsSearch() {
+    const input = $("inSettingsSearch");
+    if (!input) return;
+    FX.filterRows(input, "#page-settings .fx-optrow");
+    input.addEventListener("input", () => {
+      document.querySelectorAll("#page-settings .fx-card").forEach((card) => {
+        const rows = card.querySelectorAll(".fx-optrow");
+        const anyVisible = Array.from(rows).some((r) => !r.hidden);
+        card.hidden = rows.length > 0 && !anyVisible;
+      });
+      document.querySelectorAll("#page-settings .fx-section").forEach((h) => {
+        const card = h.nextElementSibling;
+        if (card && card.classList.contains("fx-card")) h.hidden = card.hidden;
+      });
+      if (!input.value.trim()) {
+        document.querySelectorAll("#page-settings .fx-card, #page-settings .fx-section")
+          .forEach((el) => { el.hidden = false; });
+      }
+    });
+  }
+
+  /* ---- 无障碍 ---- */
+  function wireA11y() {
+    FX.clickable(document.querySelectorAll(".fx-accordion__head"));
+  }
+
+  /* ---- 启动 ---- */
+  function boot() {
+    FX.setLang((navigator.language || "zh").toLowerCase().startsWith("zh") ? "zh" : "en");
+    // 每次进入随机一套界面风格（含默认，共 61 套）
+    const UI_POOL = ["", "liquid-glass", "neumorphism", "neo-brutalism", "swiss-grid",
+      "terminal", "editorial", "aurora-dark", "paper-sketch", "claymorphism",
+      "cyberpunk-hud", "academic", "acid-yellow", "amber-crt", "amber-glass",
+      "arctic-glass", "art-deco", "bauhaus", "blue-grid", "blueprint", "blush-soft",
+      "botanical", "bubblegum", "chalkboard", "cloud-white", "cobalt-block",
+      "concrete", "cosmic-aurora", "deep-sea", "editorial-grid", "glitch-rose",
+      "hot-pink", "ice-blue", "kraft", "lavender", "lime-slab", "magenta-alert",
+      "mint-cream", "mint-glass", "mono-brutal", "mono-grid", "nebula", "neon-grid",
+      "newspaper", "obsidian-glass", "peach-fuzz", "phosphor-green", "pixel-8bit",
+      "poetry", "red-alert", "red-grid", "retro-tv", "soft-slate", "solar-flare",
+      "solarized", "sticky-notes", "stone-clay", "sunset-70s", "terminal-hud",
+      "vaporwave", "vogue-serif"];
+    document.documentElement.dataset.ui = UI_POOL[(Math.random() * UI_POOL.length) | 0];
+    bindSegGroups();
+    syncSegState();
+    applyUI();
+    FX.syncNavbarHeight();
+    renderFaq();
+    wireA11y();
+    wireSettingsSearch();
+    wireConfSearch();
+    showPage("dash");
+  }
+
+  /* 旋转屏幕 / 改变窗口尺寸后底栏高度会变，重新测量 */
+  window.addEventListener("resize", () => FX.syncNavbarHeight());
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) stopDash();
+    else if (curPage === "dash") startDash();
+  });
+
+  boot();
+
+  window.__fx = {
+    refresh: refreshDash, call, loadConf, saveConf, loadLog,
+    showPage,
+    get S() { return S; },
+    get state() { return lastState; },
+  };
+})();
+</script>
+</body>
+</html>

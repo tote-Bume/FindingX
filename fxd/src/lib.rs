@@ -1,0 +1,4 @@
+//! fxd 的纯逻辑库（配置解析 / 校验 / 策略判定）。
+//! 单独成 lib，便于 `cargo test --lib` 在 host 上运行。
+
+pub mod rules;

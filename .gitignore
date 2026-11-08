@@ -1,0 +1,10 @@
+fxd/target/
+.reasonix/
+.tmp/
+*.zip
+*.apk
+*.idsig
+archive/xt/*.zip
+archive/xt/*.apk
+archive/xt/*.idsig
+archive/xt/apkxt/build/

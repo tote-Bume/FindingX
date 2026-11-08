@@ -1,0 +1,321 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0B0D0F">
+<title>Finding XT</title>
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="themes.css">
+<link rel="stylesheet" href="themes-lab50.css">
+</head>
+<body>
+
+<header class="top">
+  <div class="brand">
+    <svg class="brand__mark" viewBox="0 0 100 100" fill="none" aria-hidden="true">
+      <path d="M22 22 L78 78" stroke="currentColor" stroke-width="7" stroke-linecap="round"/>
+      <path d="M78 22 L58 46 L68 55 L48 78" stroke="currentColor" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" opacity=".55"/>
+    </svg>
+    <div class="brand__text">
+      <span class="brand__name">FINDING<i>XT</i></span>
+      <span class="brand__sub">帧感知混合方案</span>
+    </div>
+  </div>
+  <div class="top__right">
+    <span class="chip" id="chipState"><i class="dot" id="dot" data-ok="0"></i><span id="sub">未连接</span></span>
+  </div>
+</header>
+
+<main class="stage">
+
+  <!-- 仪表盘 -->
+  <section class="view" id="p-dash">
+    <div class="hero plate reveal">
+      <div class="hero__dial">
+        <svg class="gauge" viewBox="0 0 200 200" aria-hidden="true">
+          <defs>
+            <linearGradient id="gaugeGrad" x1="0" y1="1" x2="1" y2="0">
+              <stop offset="0" stop-color="var(--amber-3, #C9762F)"/>
+              <stop offset="0.55" stop-color="var(--amber, #F2A65A)"/>
+              <stop offset="1" stop-color="var(--amber-2, #FFD9A6)"/>
+            </linearGradient>
+          </defs>
+          <g id="ticks" class="gauge__ticks"></g>
+          <path class="gauge__track" d="M44.85 155.15 A78 78 0 1 1 155.15 155.15"/>
+          <path class="gauge__arc" id="gaugeArc" d="M44.85 155.15 A78 78 0 1 1 155.15 155.15"/>
+          <circle class="gauge__halo" id="gaugeHalo" cx="44.85" cy="155.15" r="10"/>
+          <circle class="gauge__knob" id="gaugeKnob" cx="44.85" cy="155.15" r="4.5"/>
+        </svg>
+        <div class="gauge__readout">
+          <span class="gauge__value mono" id="v-busy">--</span>
+          <span class="gauge__unit">%</span>
+          <span class="gauge__label" id="v-busy-label">负载</span>
+        </div>
+      </div>
+      <div class="hero__side">
+        <div class="eyebrow">FRAME ENGINE</div>
+        <h1 class="hero__title" id="hero-state">待机</h1>
+        <p class="hero__desc" id="note">连接模块后开始投递帧事件。</p>
+        <div class="factors">
+          <div class="factor"><i></i><span>温度</span><b id="v-temp">—</b></div>
+          <div class="factor"><i></i><span>帧</span><b id="v-frames">—</b></div>
+          <div class="factor"><i></i><span>事件</span><b id="v-events">—</b></div>
+          <div class="factor"><i></i><span>tid</span><b id="v-tid">—</b></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="actions reveal">
+      <button class="btn btn--primary" id="b-engine">
+        <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3v9"/><path d="M6.5 7a8 8 0 1 0 11 0"/></svg>
+        <span>启动引擎</span>
+      </button>
+      <button class="btn" id="b-refresh">
+        <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.4-5.7"/><path d="M20 4v5h-5"/></svg>
+        <span>刷新</span>
+      </button>
+    </div>
+
+    <section class="sect reveal">
+      <div class="sect__head">
+        <h2>内核通道</h2>
+        <span class="sect__hint mono" id="busHint">—</span>
+      </div>
+      <div class="kv" id="kvg">
+        <div class="kvi" data-k="dev"><i></i><span>perf_ioctl</span><em>—</em></div>
+        <div class="kvi" data-k="ie"><i></i><span>ifas_enable</span><em>—</em></div>
+        <div class="kvi" data-k="egp"><i></i><span>GPU 策略</span><em>—</em></div>
+        <div class="kvi" data-k="tid"><i></i><span>目标 tid</span><em>—</em></div>
+        <div class="kvi" data-k="er"><i></i><span>engage / release</span><em>—</em></div>
+        <div class="kvi" data-k="ceil"><i></i><span>频率上限</span><em>—</em></div>
+      </div>
+    </section>
+  </section>
+
+  <!-- 配置 -->
+  <section class="view" id="p-conf" hidden>
+    <header class="viewhead reveal">
+      <div>
+        <div class="eyebrow">CONFIG</div>
+        <h1>配置文件</h1>
+      </div>
+    </header>
+    <div class="segs reveal" id="conf-tabs">
+      <button class="seg is-on" data-f="main">IFAS</button>
+      <button class="seg" data-f="sf">SF</button>
+    </div>
+    <p class="note note--tight">点击任意一项直接编辑，回车即写入；无需保存，重启不重置。</p>
+    <div id="conf-list">
+      <div class="empty">读取中…</div>
+    </div>
+  </section>
+
+  <!-- 日志 -->
+  <section class="view" id="p-log" hidden>
+    <header class="viewhead reveal">
+      <div>
+        <div class="eyebrow">LOG</div>
+        <h1>运行日志</h1>
+      </div>
+    </header>
+    <div class="field reveal">
+      <input class="field__input mono" id="logfilter" type="text" placeholder="过滤关键词" autocomplete="off">
+    </div>
+    <pre class="logview" id="logview">读取中…</pre>
+  </section>
+
+  <!-- 设置 -->
+  <section class="view" id="p-set" hidden>
+    <header class="viewhead reveal">
+      <div>
+        <div class="eyebrow">SETTINGS</div>
+        <h1>设置</h1>
+      </div>
+    </header>
+    <section class="sect reveal">
+      <div class="sect__head"><h2>风扇</h2></div>
+      <div class="kv">
+        <div class="kvi">
+          <span>风扇控制</span>
+          <label class="switch">
+            <input type="checkbox" id="fan-t">
+            <span class="switch__track"><span class="switch__knob"></span></span>
+          </label>
+        </div>
+        <div class="kvi">
+          <span>转速档位</span>
+          <input type="range" id="fan-lv" min="0" max="5" step="1" value="0">
+          <em id="fan-v">系统</em>
+        </div>
+      </div>
+    </section>
+
+    <section class="sect reveal">
+      <div class="sect__head"><h2>界面风格</h2></div>
+      <div class="kv">
+        <div class="kvi">
+          <span>设计语言</span>
+          <select class="ui-select" id="uiStyle">
+            <option value="">默认</option>
+            <option value="liquid-glass">1</option>
+            <option value="neumorphism">2</option>
+            <option value="neo-brutalism">3</option>
+            <option value="swiss-grid">4</option>
+            <option value="terminal">5</option>
+            <option value="editorial">6</option>
+            <option value="aurora-dark">7</option>
+            <option value="paper-sketch">8</option>
+            <option value="claymorphism">9</option>
+            <option value="cyberpunk-hud">10</option>
+          <option value="academic">11</option>
+            <option value="acid-yellow">12</option>
+            <option value="amber-crt">13</option>
+            <option value="amber-glass">14</option>
+            <option value="arctic-glass">15</option>
+            <option value="art-deco">16</option>
+            <option value="bauhaus">17</option>
+            <option value="blue-grid">18</option>
+            <option value="blueprint">19</option>
+            <option value="blush-soft">20</option>
+            <option value="botanical">21</option>
+            <option value="bubblegum">22</option>
+            <option value="chalkboard">23</option>
+            <option value="cloud-white">24</option>
+            <option value="cobalt-block">25</option>
+            <option value="concrete">26</option>
+            <option value="cosmic-aurora">27</option>
+            <option value="deep-sea">28</option>
+            <option value="editorial-grid">29</option>
+            <option value="glitch-rose">30</option>
+            <option value="hot-pink">31</option>
+            <option value="ice-blue">32</option>
+            <option value="kraft">33</option>
+            <option value="lavender">34</option>
+            <option value="lime-slab">35</option>
+            <option value="magenta-alert">36</option>
+            <option value="mint-cream">37</option>
+            <option value="mint-glass">38</option>
+            <option value="mono-brutal">39</option>
+            <option value="mono-grid">40</option>
+            <option value="nebula">41</option>
+            <option value="neon-grid">42</option>
+            <option value="newspaper">43</option>
+            <option value="obsidian-glass">44</option>
+            <option value="peach-fuzz">45</option>
+            <option value="phosphor-green">46</option>
+            <option value="pixel-8bit">47</option>
+            <option value="poetry">48</option>
+            <option value="red-alert">49</option>
+            <option value="red-grid">50</option>
+            <option value="retro-tv">51</option>
+            <option value="soft-slate">52</option>
+            <option value="solar-flare">53</option>
+            <option value="solarized">54</option>
+            <option value="sticky-notes">55</option>
+            <option value="stone-clay">56</option>
+            <option value="sunset-70s">57</option>
+            <option value="terminal-hud">58</option>
+            <option value="vaporwave">59</option>
+            <option value="vogue-serif">60</option>
+          
+</select>
+        </div>
+      </div>
+    </section>
+
+    <section class="sect reveal">
+      <div class="sect__head"><h2>文档</h2></div>
+      <div class="kv">
+        <button class="kvi kvi--link" id="b-manual">
+          <span>配置说明书</span><em>查看 ›</em>
+        </button>
+      </div>
+    </section>
+  </section>
+
+  <!-- 配置说明书（二级页） -->
+  <section class="view" id="p-manual" hidden>
+    <header class="viewhead reveal">
+      <div>
+        <div class="eyebrow">MANUAL</div>
+        <h1>配置说明书</h1>
+      </div>
+      <button class="btn btn--sm btn--ghost" id="b-manual-back">返回</button>
+    </header>
+
+    <section class="sect reveal">
+      <div class="sect__head"><h2>写入方式</h2></div>
+      <div class="kv">
+        <div class="kvi kvi--col"><em>点击配置文件中的任意一项即可编辑，回车或失焦后立即写入并生效；切页、重启都不会重置。</em></div>
+      </div>
+    </section>
+
+    <section class="sect reveal">
+      <div class="sect__head"><h2>findingx.conf · 引擎</h2></div>
+      <div class="kv">
+        <div class="kvi kvi--col"><b>ENABLED</b><em>1 启用 IFAS 引擎；0 只保留 SF 属性，service.sh 不拉起 fxd</em></div>
+        <div class="kvi kvi--col"><b>TARGET_FPS</b><em>帧事件节奏基准；0 = 自动读取屏幕刷新率</em></div>
+        <div class="kvi kvi--col"><b>SAMPLE_MS</b><em>采样周期（毫秒）。越小越及时，也越费电</em></div>
+        <div class="kvi kvi--col"><b>BUSY_HIGH / BUSY_LOW</b><em>整机 CPU 占用达到该值开始投递；低到 BUSY_LOW 并连续确认后停止</em></div>
+        <div class="kvi kvi--col"><b>RELEASE_CONFIRM</b><em>连续多少拍低于释放阈值才松手</em></div>
+        <div class="kvi kvi--col"><b>ENABLE_GPU_POLICY / ENABLE_GPU_EVENTS</b><em>GPU 通道开关。无 GPU 事件时不要解锁策略，否则可能按陈旧数据判频</em></div>
+        <div class="kvi kvi--col"><b>TEMP_LIMIT / TEMP_RESUME</b><em>达到上限停止升频并压制；降到恢复温度后解除（需留迟滞）</em></div>
+        <div class="kvi kvi--col"><b>TEMP_CEILING</b><em>超温时原最高频的百分比</em></div>
+        <div class="kvi kvi--col"><b>TEMP_STAGES</b><em>分级压制表，如 60:90,65:85,70:80；为空则用单阈值</em></div>
+        <div class="kvi kvi--col"><b>TEMP_RISE_RATE</b><em>升温速率预判阈值（℃/s 的十倍），提前压档避免越线</em></div>
+        <div class="kvi kvi--col"><b>LEVEL / APP_PROFILES</b><em>性能档位（1 冷静 / 2 均衡 / 3 激进）与按应用覆盖</em></div>
+        <div class="kvi kvi--col"><b>SIDELOAD</b><em>1 允许开机侧载内置 ifas.ko；默认 0，避免强制加载拖死内核</em></div>
+      </div>
+    </section>
+
+    <section class="sect reveal">
+      <div class="sect__head"><h2>sf.conf · SurfaceFlinger</h2></div>
+      <div class="kv">
+        <div class="kvi kvi--col"><b>SF_ENABLED</b><em>1 在 post-fs-data 阶段写入 debug.sf.* 属性（需重启生效）</em></div>
+        <div class="kvi kvi--col"><b>SF_GL_BACKPRESSURE / SF_PREDICTIVE_BACKPRESSURE</b><em>GL 与预测性背压</em></div>
+        <div class="kvi kvi--col"><b>SF_LAYER_CACHING</b><em>缓存未变化图层，减少每帧重复合成</em></div>
+        <div class="kvi kvi--col"><b>SF_FRAME_RATE_OVERRIDE</b><em>让 SF 按内容决定帧率（中风险）</em></div>
+        <div class="kvi kvi--col"><b>SF_FRAME_RATE_MULTIPLE_THRESHOLD</b><em>仅在上项开启时生效，0 = 不设</em></div>
+        <div class="kvi kvi--col"><b>SF_IDLE_TIMER_MS</b><em>0 = 系统默认</em></div>
+        <div class="kvi kvi--col"><b>SF_LATCH_UNSIGNALED</b><em>降低约一帧延迟，可能撕裂（中高风险）</em></div>
+      </div>
+    </section>
+
+    <section class="sect reveal">
+      <div class="sect__head"><h2>内核参数</h2></div>
+      <div class="kv">
+        <div class="kvi kvi--col"><em>ifas.ko 暴露 37 个 module parameter（cpu_loading_*、single_frame_*、gpu_* 等），修改会立即写入并记录到 kernel_params.conf，重启后自动重放。</em></div>
+      </div>
+    </section>
+
+    <p class="note">本应用只负责界面与命令下发；模块需已安装（提供 webui.sh 与 fxd）。</p>
+  </section>
+
+</main>
+
+<nav class="dock" id="tabs">
+  <span class="dock__pill" id="pill"></span>
+  <button class="dock__btn is-on" data-p="dash">
+    <svg viewBox="0 0 24 24" fill="none"><path d="M12 4a8 8 0 1 1 0 16 8 8 0 0 1 0-16Z"/><path d="M12 8v4l2.5 2"/></svg>
+    <span>仪表盘</span>
+  </button>
+  <button class="dock__btn" data-p="conf">
+    <svg viewBox="0 0 24 24" fill="none"><path d="M5 6h14M5 12h9M5 18h6"/><circle cx="18.5" cy="16.5" r="2.4"/><path d="M20.2 18.2 22 20"/></svg>
+    <span>配置</span>
+  </button>
+  <button class="dock__btn" data-p="log">
+    <svg viewBox="0 0 24 24" fill="none"><path d="M5 5h14v14H5z"/><path d="M8 9h8M8 12h8M8 15h5"/></svg>
+    <span>日志</span>
+  </button>
+  <button class="dock__btn" data-p="set">
+    <svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="3"/><path d="M12 3v2.2M12 18.8V21M3 12h2.2M18.8 12H21M5.6 5.6l1.6 1.6M16.8 16.8l1.6 1.6M18.4 5.6l-1.6 1.6M7.2 16.8l-1.6 1.6"/></svg>
+    <span>设置</span>
+  </button>
+</nav>
+
+<div class="toast" id="toast"></div>
+
+<script src="app.js"></script>
+</body>
+</html>

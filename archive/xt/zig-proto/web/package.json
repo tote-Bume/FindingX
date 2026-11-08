@@ -1,0 +1,12 @@
+{
+  "name": "findingx-web",
+  "version": "2.2.0",
+  "private": true,
+  "description": "Finding X Zig 分支的 TypeScript 前端（编译产物替换 webroot/ui.js）",
+  "scripts": {
+    "build": "tsgo -p tsconfig.json",
+    "build:legacy": "tsc -p tsconfig.json",
+    "check": "tsgo -p tsconfig.json --noEmit",
+    "check:legacy": "tsc -p tsconfig.json --noEmit"
+  }
+}

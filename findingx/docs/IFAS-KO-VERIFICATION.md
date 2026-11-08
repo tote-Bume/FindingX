@@ -1,0 +1,144 @@
+# ifas.ko 静态验证报告（Finding X 前置）
+
+**对象**：`D:\xiazai\ifas.ko`（1,232,872 字节，SHA256 `AC3C2271…078`，与 XM-2 会话附件同一文件）
+**工具**：NDK 29 `llvm-objdump / llvm-nm / llvm-readelf`，自写 relocation 标注脚本（`annotate.py`/`summarize.py`，scratch 目录）
+**目的**：反汇编核实由 deepseek-v4.1-flash 产出的 IFAS/SF 逻辑，逐项判定对错，作为 Finding X 的设计依据。
+
+---
+
+## 1. ELF 基本事实
+
+| 项 | 值 |
+|---|---|
+| 架构 | elf64-littleaarch64，可重定位模块（.ko） |
+| vermagic | `6.12.23-maybe-dirty-4k SMP preempt mod_unload modversions aarch64` |
+| 模块名 | `ifas`（description `zte ifas`，author ZTE Inc.，GPL） |
+| 依赖 | `ifas_inner` |
+| modinfo 参数 | **37 个**（`ifas_enable` … `gpu_max_pwrlevel_ceiling`） |
+| 特殊参数 | **无 `enable_sf_policy`** → SF 通道在本 ko 不存在 |
+
+37 参数与 FASS `ko-detect.sh` 的 `ifas-37p` 分类一致。
+
+## 2. ioctl 通道（device_ioctl @ 0xde0）
+
+```
+copy_from_user(sp, arg, 0x28)          // 包大小 40 字节，确认
+0x4028671e  → perfmgr_notify_qudeq_gpu(w0=tid, w1=startend, x2=identifier)
+0x4028670f  → perfmgr_notify_connect(w0=tid, w2=api, x1=identifier)
+0x40286701  → perfmgr_notify_qudeq(w0=tid, x1=identifier)
+其它命令     → _printk("unhandled push type") + return -1
+```
+
+- 三个命令字与 deepseek 产出的 `CMD_CPU/CMD_GPU/CMD_CONNECT` **完全一致** ✔
+- **SF 命令 `0x4040672d` 不存在**：发过去落入 unknown 分支返回 -1。deepseek 后期把 `ENABLE_SF` 默认改 0、加“连续失败 3 次自动关”，处置正确 ✔
+- **CPU 路径前置判断**（0xf0c–0xf14）：`[pkg+0x4]`（startend）非 0 → 直接返回 0，**静默无操作**。deepseek 的 `push_cpu` 显式置 0 并写注释，正确 ✔
+
+## 3. 通道门控（核对 deepseek 的关键论断）
+
+| 通道 | 门控（反汇编证据） | deepseek 的说法 | 判定 |
+|---|---|---|---|
+| CPU qudeq | `ifas_enable`（0x978/0x980 → .bss+0） | 只受 ifas_enable 控制 | ✔ |
+| GPU qudeq | `ifas_enable`（0xad8）**且 `enable_gpu_policy`（0xae8，LDST 于 0xaf0）** | **“本构建未发现代码读取它，GPU 通道实际只受 ifas_enable 控制”** | ✘ **错误** |
+| connect | 无 ifas 门控，直接 kmalloc+queue_work | — | — |
+
+**这是最重要的纠错点**：`perfmgr_notify_qudeq_gpu` 在 0xae8 处 `adrp/ldr enable_gpu_policy`，为 0 即返回。设备实测参数备份（`params(1).bak`）里 `enable_gpu_policy=0`——**deepseek 版本的所有 `push_gpu()` 从一开始就是无操作，GPU 通道从未生效过**。FASS 的 `ifas-params.sh` 甚至把这个参数标注为“无读取点”，属于对反汇编的误读。
+
+## 4. connect 的 api 语义（第二处关键纠错）
+
+`perfmgr_notify_connect(pid, api, identifier)` → 工作队列 → `perfmgr_notify_connect_cb`：
+
+```
+0x154: cbz w2, 0x26c        // api == 0 → 断开路径
+0x158…: api != 0            // 查重后 kmalloc 0xdc0，加入 connected_buffer_list
+0x26c…: api == 0            // 按 identifier 找到条目 → 摘链 → kfree
+        随后清点列表 → do_maxfreq_release（必然调用，0x350 或空表 0x3d4）
+        若列表 ≥ 25 项 → ifas_enable 置 0 → 清空整表 → 恢复 1（防泄漏保护）
+```
+
+- **api=0 是断开**：摘除 buffer 并**必然触发 `do_maxfreq_release`**（释放已抬升的频率限制）。
+- deepseek 的 ifasd 在切前台时调用 `do_connect(pid, 0, ident)`，注释写“建立连接”——**语义标反**。实际效果是“每次切前台 = 断开 + 全量释放”。
+- 之所以功能上没坏：CPU/GPU 的 qudeq 回调在 identifier 未命中列表时会**自动补连接**（0x540 / 0x784：`perfmgr_notify_connect(pid, ident, api=1)`）。真正的连接是内核自己补的，不是 do_connect 建的。
+- 副作用：频繁 connect(0) 会反复触发 do_maxfreq_release 与 25 项防泄漏路径，扰动调度。
+
+## 5. startend 的真实语义（第三处纠错）
+
+`perfmgr_notify_qudeq_gpu_cb`（0x6d4）找到 identifier 对应 buffer 后：
+
+```
+0x73c: cbz w21, 0x74c        // startend != 0 → ktime_get 存 [buffer+0x58]（帧开始时间戳），不跑策略
+0x74c: startend == 0         → ktime_get 存 [buffer+0x60]（帧结束时间戳）
+                               → perfmgr_do_policy_gpu(buffer)
+```
+
+`perfmgr_do_policy_gpu` 用 (结束-开始) 作为帧时长，对照目标帧周期（`frame_time()`: 30→33333µs, 60→16666, 90→11111, 120→8333），结合 `gpu_frame_match_count[_gate]`、`gpu_loading_*`、`gpu_step*scaling` 决定 step_up/step_down。
+
+- **正确用法是成对发送 (startend=1, startend=0)，间隔≈真实帧周期。**
+- deepseek 的 ifasd 在 boost 发 `push_gpu(pid, 1)`、release 发 `push_gpu(pid, 0)`：release 时结束-开始 = 数秒 → 内核看到“超长帧”→ 按 jank 处理 → **释放路径反而把频率往上推**，方向与意图相反。
+
+## 6. CPU 通道的帧感知方式
+
+`perfmgr_do_policy_cpu`（0x10f8）不接收外部帧时长：`device_ioctl` 的 CPU 分支只取 `w0=tid, x1=identifier`。策略内部：
+
+- 帧周期取自参数 `fixed_target_fps`（.data+0xc，≤29 时钳到 60），经 `frame_time()` 换算成 µs 参与步进/释放判定；
+- 负载是真实测量：`update_cpu_loading_locked` → `get_cpu_idle_time`，按 cluster 维护，门控为 `cpu_loading_high/low`；
+- 每收到一个 qudeq 事件评估一次，事件流停止即停止评估；
+- `queue_delayed_work_on(msecs_to_jiffies(…))` 安排 `do_maxfreq_release_work`（0x2044）自动降频，延迟由 `delay_num_frame`（.data+0x30，<120 时钳到 120；设备默认 300 ≈ 5s@60fps）折算——事件停发后内核有超时兜底。
+
+推论：
+
+- 事件按帧节奏发送 = 让策略以帧率频率评估，与内核语义一致 ✔
+- **`REFRESH_MS=800/1000` 的“续期”没有任何内核语义支撑**：它把策略评估频率降到 1.25Hz，并与 `delay_num_frame` 的自动释放计时相互错位——续期期间内核既得不到帧率级评估，也拿不到“仍在渲染”的真实信号。
+- 用户态不必高频“释放”：停止喂事件，内核超时自己降频。
+
+## 7. 其余核对（正确的部分）
+
+- 包结构 40 字节、identifier@+0x20：`__arch_copy_from_user(…, 0x28)` ✔（ifasctl.c 的 ABI 断言一致）
+- `frame_time()` 帧周期表（30/60/90/120/缺省 1e6/fps）✔
+- CPU loading 门控参数 `cpu_loading_high/low/enable` 确在 `do_cpu_maxfreq_step_up/down` 与 `update_cpu_loading_locked` 中读取；设备默认 100/0/1 等于把门控放在极端值（厂商选择）✔ deepseek 的 profile 分析成立
+- `ifas_enable` 是 CPU/GPU 共同总闸 ✔
+- SF 侧（`debug.sf.*` 属性）与 ko 无关，属标准 Android 知识，无需反汇编修正
+
+## 8. 修正清单 → Finding X 设计决定
+
+| # | deepseek 产出的问题 | Finding X 的做法 |
+|---|---|---|
+| 1 | 声称 `enable_gpu_policy` 无读取点 | 守护启动时写 `enable_gpu_policy=1`（备份原值，退出还原）；GPU 通道才真正可用 |
+| 2 | `do_connect(pid, 0, …)` 当“连接”用 | engage 时 connect(tid, api=1) 显式登记 buffer；disengage 时 connect(tid, api=0) 触发内核 `do_maxfreq_release` 即时释放 |
+| 3 | GPU boost 发 1 / release 发 0（帧语义反转） | GPU 事件按真实帧节奏成对发 (1, 0)，间隔 = 帧预算；busy 门控只决定发不发 |
+| 4 | REFRESH_MS 800/1000 续期（制造假 jank） | 去掉续期：升频期间持续 16ms 节奏发事件；停止即交给内核 `delay_num_frame` 超时释放 |
+| 5 | push_sf/ENABLE_SF 死通道 | 整个删除，不保留开关 |
+| 6 | 温控/BOOST_MAX_MS 用户态棘轮 | 保留（多 zone 最大值 + 迟滞是实测有效的），但释放动作不再依赖 connect(0) |
+| 7 | SF 引擎 | 照搬 sf-smooth 的属性集（post-fs-data 写入、重启生效），默认值沿用其 1.0.3 |
+
+## 9. 可行性结论
+
+**可实现。** 依据：
+- CPU 通道链路完整且已被实测验证（XM-2 真机日志：ceiling 生效、busy 采样正常）；
+- GPU 通道在补上 `enable_gpu_policy=1` 后具备完整内核支持（门控、帧配对、step_up/down、release work 全部存在）；
+- SF 通道确认不存在，删除后无损失；
+- 所有修正点都有反汇编地址级证据（见上），不存在“猜测的语义”。
+
+残余风险（写进模块 README）：
+- `enable_gpu_policy=1` 是全局开关，厂商 HAL 若也在发 GPU 事件，两边事件流会互相干扰——Finding X 只在“前台无 HAL 竞争”假设下运行，日志里有竞争计数；
+- 25 项防泄漏路径触发时会瞬断 ifas_enable，守护需容忍并恢复；
+- 帧配对节奏若与真实渲染脱节（我们仍是用户态合成事件，不是 hook libgui），GPU 策略看到的是合成帧时长——与 fas-rs 的差异和 FASS 一致，属已知边界。
+
+
+---
+
+## 附录：三代 ifas.ko 对照（2026-11 新增）
+
+| 文件 | vermagic | 参数数 | depends | ioctl 命令 | 包结构 | SF 通道 |
+|---|---|---|---|---|---|---|
+| `ifas-10.ko` | 6.6.30-android15-8 | 36 | `ifas_inner` | `0x40286701` / `1e` / `0f` | 40 B | 无 |
+| `ifas-11.ko` | 6.12.23 | 37 | `ifas_inner` | `0x40286701` / `1e` / `0f` | 40 B | 无 |
+| `ifas-12.ko` | 6.18.21-android17-5 | 52 | `clk-qcom` | 同上 + **`0x4040672d`** | 40 B / **SF 64 B** | **有** |
+
+关键结论：
+
+- 三代 ko 的 **CPU / GPU / CONNECT 命令字与 40 字节包结构完全一致**（tid@0x00、startend@0x04、identifier@0x20），现有投递逻辑跨内核无需改动。
+- 只有 6.18 新增 SF 策略：`perfmgr_do_policy_sf`、`sf_l0/l1/l2_handler`、`sf_calculate_frequency_by_ttd`、`sf_enhanced_freq_by_frame_drop_window`、`sf_apply_boost`、`do_sf_maxfreq_release_work`，对应参数 `enable_sf_policy`、`sf_stepup/down_scaling`、`sf_base_freq_l0-2`、`sf_jank_ratio_l0-2`、`sf_k_factor`、`sf_golden_ns`、`sf_frame_match_count(_gate)`、`ifas_detect_sf_bottleneck`。
+- 6.18 的 SF 包为 64 字节，字段布局由反汇编推断：`0x00 u32` / `0x04 u32` / `0x20 u64` / `0x28 u64` / `0x30 u64` / `0x38 u64`。**尚未真机验证，`ENABLE_SF_IOCTL` 默认 0。**
+- `perfmgr_notify_qudeq` 在 6.18 中不再作为导出符号出现，但 CPU 分支仍按 40 字节包处理，行为未变。
+
+策略识别：`customize.sh` 在刷入时读 `uname -r` 写入 `KERNEL_PROFILE`；`fxd` 启动时若为 `auto` 则现场读 `/proc/sys/kernel/osrelease`，只有 `6.18` 允许启用 SF 通道。
