@@ -32,7 +32,7 @@ const IN_CLOEXEC: i32 = 0o2000000;
 extern "C" {
     fn inotify_init1(flags: i32) -> i32;
     fn inotify_add_watch(fd: i32, pathname: *const u8, mask: u32) -> i32;
-    fn read(fd: i32, buf: *mut u8, count: usize) -> isize;
+    fn read(fd: i32, buf: *mut core::ffi::c_void, count: usize) -> isize;
     fn close(fd: i32) -> i32;
 }
 
@@ -106,7 +106,9 @@ fn run(targets: TargetSet, stop: Arc<AtomicBool>) {
             }
             // 事件只用于尽快唤醒，判定统一走下面的值比较
             loop {
-                let n = unsafe { read(fd, buf.as_mut_ptr(), buf.len()) };
+                let n = unsafe {
+                    read(fd, buf.as_mut_ptr() as *mut core::ffi::c_void, buf.len())
+                };
                 if n <= 0 {
                     break;
                 }
@@ -118,9 +120,9 @@ fn run(targets: TargetSet, stop: Arc<AtomicBool>) {
             for t in &snapshot {
                 let mx = read_khz(&t.dir.join("scaling_max_freq"));
                 let mn = read_khz(&t.dir.join("scaling_min_freq"));
+                // 只守 max：min 交给 governor，避免锁死导致无法降频
                 let max_bad = mx.map_or(false, |v| v != t.max);
-                let min_bad = mn.map_or(false, |v| v != t.min);
-                if !(max_bad || min_bad) {
+                if !max_bad {
                     continue;
                 }
 
@@ -129,15 +131,13 @@ fn run(targets: TargetSet, stop: Arc<AtomicBool>) {
                     continue;
                 }
 
-                // 若目标上限低于当前下限，先降 min 再写 max，避免内核拒绝
+                // 若目标上限低于当前下限，先把 min 降下来再写 max（内核要求 min<=max）；
+                // 其余情况不碰 min，给 governor 留降频空间
                 let mut ok = true;
-                if t.max < mn.unwrap_or(t.min) {
-                    ok &= fs::write(t.dir.join("scaling_min_freq"), t.min.to_string()).is_ok();
-                    ok &= fs::write(t.dir.join("scaling_max_freq"), t.max.to_string()).is_ok();
-                } else {
-                    ok &= fs::write(t.dir.join("scaling_max_freq"), t.max.to_string()).is_ok();
+                if t.max < mn.unwrap_or(0) {
                     ok &= fs::write(t.dir.join("scaling_min_freq"), t.min.to_string()).is_ok();
                 }
+                ok &= fs::write(t.dir.join("scaling_max_freq"), t.max.to_string()).is_ok();
 
                 if ok {
                     let quiet = last_log
@@ -147,9 +147,8 @@ fn run(targets: TargetSet, stop: Arc<AtomicBool>) {
                         last_log.retain(|(p, _)| p != &t.dir);
                         last_log.push((t.dir.clone(), now));
                         logf(&format!(
-                            "guard: 外部改写被覆盖 {} min={} max={}",
+                            "guard: 外部改写 max 已回写 {} -> {}",
                             t.dir.display(),
-                            t.min,
                             t.max
                         ));
                     }

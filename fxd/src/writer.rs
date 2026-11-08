@@ -141,7 +141,10 @@ impl CpuWriter {
                 .or_else(|| self.read_freq(pol, "scaling_max_freq")) // S3 fallback
                 .ok_or_else(|| "cpuinfo_max_freq read failed".to_string())?;
             let max = (base as i64 * max_pct as i64 * derate as i64) / (100 * 100);
-            let min = (base as i64 * lv.0 as i64) / 100;
+            // min 上限 50%：4.0.00 真机数据（CPU 恒定最高频、9.6W、帧率无改善）
+            // 说明 min 顶到 70-80% 会让 governor 失去降频空间
+            let min_pct = lv.0.min(50);
+            let min = (base as i64 * min_pct as i64) / 100;
             let (min, max) = if min > max { (max, max) } else { (min, max) }; // S1
             targets.push((min, max));
 

@@ -1123,6 +1123,28 @@ struct Stats {
 #[allow(unused_assignments)]
 // ---------------- FAS 模式：帧时间直控 ----------------
 
+fn read_val(p: &Path) -> String {
+    fs::read_to_string(p)
+        .map(|s| s.trim().to_string())
+        .unwrap_or_else(|_| "?".to_string())
+}
+
+/// GPU 频率：Adreno kgsl 优先，取不到返回 "?"
+fn gpu_freq_str() -> String {
+    const PATHS: [&str; 2] = [
+        "/sys/class/kgsl/kgsl-3d0/gpuclk",
+        "/sys/class/kgsl/kgsl-3d0/devfreq/cur_freq",
+    ];
+    for p in PATHS {
+        if let Ok(s) = fs::read_to_string(p) {
+            if let Ok(v) = s.trim().parse::<u64>() {
+                return format!("{}MHz", v / 1_000_000);
+            }
+        }
+    }
+    "?".to_string()
+}
+
 fn run_fas(cfg: &Config) -> i32 {
     // IFAS 隔离：存在则停用其策略，避免与直写双写冲突
     if Path::new("/sys/module/ifas").exists() {
@@ -1159,12 +1181,33 @@ fn run_fas(cfg: &Config) -> i32 {
     let guard = Guard::start();
     fn apply_and_sync(w: &mut CpuWriter, guard: &Guard, lv: usize, temp_c: i32, thermal: bool) {
         let _ = w.apply(lv, temp_c, thermal);
+        let targets = w.guard_targets();
         guard.update(
-            w.guard_targets()
-                .into_iter()
-                .map(|(dir, min, max)| fxd::guard::Target { dir, min, max })
+            targets
+                .iter()
+                .map(|(dir, min, max)| fxd::guard::Target {
+                    dir: dir.clone(),
+                    min: *min,
+                    max: *max,
+                })
                 .collect(),
         );
+        let t: Vec<String> = targets
+            .iter()
+            .map(|(dir, mn, mx)| {
+                let name = dir
+                    .file_name()
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                format!("{}={}/{}", name, mn, mx)
+            })
+            .collect();
+        logf(&format!(
+            "fas: 遥测 level={} 目标[{}] gpu={}",
+            lv,
+            t.join(" "),
+            gpu_freq_str()
+        ));
     }
     let mut st = engine::FasState::default();
     let hal_temp = Arc::new(HalTemp::new());
@@ -1173,6 +1216,7 @@ fn run_fas(cfg: &Config) -> i32 {
     let target_ns = 1_000_000_000u64 / cfg.target_fps.max(1) as u64;
     let mut due = Instant::now();
     let mut state_due = Instant::now();
+    let mut tel_due = Instant::now();
     let mut last_ft: Option<u32> = None;
     logf(&format!(
         "fas: 启动（fps={} boost={}/{} 窗={}/{}ms 冷却={}/{}ms thermal={}）",
@@ -1222,6 +1266,29 @@ fn run_fas(cfg: &Config) -> i32 {
             ));
         }
         last_ft = sampler::median_us(&intervals);
+
+        if Instant::now() >= tel_due {
+            tel_due = Instant::now() + Duration::from_secs(5);
+            let mut parts = Vec::new();
+            for (dir, _mn, _mx) in w.guard_targets() {
+                let name = dir
+                    .file_name()
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                parts.push(format!(
+                    "{}={}/{}",
+                    name,
+                    read_val(&dir.join("scaling_min_freq")),
+                    read_val(&dir.join("scaling_max_freq"))
+                ));
+            }
+            logf(&format!(
+                "fas: 实测 level={} gpu={} {}",
+                st.level,
+                gpu_freq_str(),
+                parts.join(" ")
+            ));
+        }
 
         if Instant::now() >= state_due {
             state_due = Instant::now() + Duration::from_secs(1);
