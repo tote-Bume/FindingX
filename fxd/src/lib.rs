@@ -4,5 +4,6 @@
 pub mod rules;
 
 pub mod engine;
+pub mod guard;
 pub mod sampler;
 pub mod writer;

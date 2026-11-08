@@ -22,6 +22,7 @@ use std::time::{Duration, Instant};
 use fxd::rules::{app_level, parse_config, profile_of, sf_allowed, Config};
 use fxd::engine;
 use fxd::sampler;
+use fxd::guard::Guard;
 use fxd::writer::CpuWriter;
 use std::path::Path;
 
@@ -1154,6 +1155,17 @@ fn run_fas(cfg: &Config) -> i32 {
         cool_up_ns: cfg.cool_up_ms * 1_000_000,
         cool_down_ns: cfg.cool_down_ms * 1_000_000,
     };
+    // cpufreq 守卫：外部（Cube/ZPerfCubeService）改写 scaling_min/max_freq 后回写 FAS 目标
+    let guard = Guard::start();
+    fn apply_and_sync(w: &mut CpuWriter, guard: &Guard, lv: usize, temp_c: i32, thermal: bool) {
+        let _ = w.apply(lv, temp_c, thermal);
+        guard.update(
+            w.guard_targets()
+                .into_iter()
+                .map(|(dir, min, max)| fxd::guard::Target { dir, min, max })
+                .collect(),
+        );
+    }
     let mut st = engine::FasState::default();
     let hal_temp = Arc::new(HalTemp::new());
     let mut temp = Thermal::new(hal_temp);
@@ -1197,11 +1209,11 @@ fn run_fas(cfg: &Config) -> i32 {
         if !active || intervals.is_empty() {
             if st.level != 0 {
                 st.level = 0;
-                let _ = w.apply(0, temp_c, cfg.fas_thermal);
+                apply_and_sync(&mut w, &guard, 0, temp_c, cfg.fas_thermal);
                 logf("fas: 无目标应用 → 深度省电档（0）");
             }
         } else if let Some(lv) = st.feed(&ecfg, last_stamp, &intervals, target_ns) {
-            let _ = w.apply(lv as usize, temp_c, cfg.fas_thermal);
+            apply_and_sync(&mut w, &guard, lv as usize, temp_c, cfg.fas_thermal);
             logf(&format!(
                 "fas: level={} ft={}µs derate={}",
                 lv,
@@ -1233,6 +1245,7 @@ fn run_fas(cfg: &Config) -> i32 {
     }
 
     logf("fas: 退出，还原 cpufreq 原值");
+    guard.stop();
     let _ = w.restore();
     let _ = fs::remove_file(PID_PATH);
     0

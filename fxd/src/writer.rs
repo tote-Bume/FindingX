@@ -15,6 +15,7 @@ pub const CPUFREQ_BAK: &str = "/data/adb/findingx/backup/cpufreq.bak";
 pub struct CpuWriter {
     policies: Vec<Policy>,
     orig: Vec<(i64, i64)>, // (min_khz, max_khz)
+    targets: Vec<(i64, i64)>, // 最近一次 apply 的目标 (min_khz, max_khz)，供 guard 回写
     backed_up: bool,
     applied: bool,
 }
@@ -48,7 +49,13 @@ impl CpuWriter {
             .into_iter()
             .map(|(first_cpu, dir)| Policy { dir, first_cpu })
             .collect();
-        CpuWriter { policies, orig: Vec::new(), backed_up: false, applied: false }
+        CpuWriter {
+            policies,
+            orig: Vec::new(),
+            targets: Vec::new(),
+            backed_up: false,
+            applied: false,
+        }
     }
 
     pub fn count(&self) -> usize {
@@ -120,6 +127,7 @@ impl CpuWriter {
             .ok_or_else(|| "level out of range".to_string())?;
         let derate = if thermal { crate::engine::derate(temp_c) } else { 100 };
         let n = self.policies.len();
+        let mut targets = Vec::with_capacity(n);
         for (i, pol) in self.policies.iter().enumerate() {
             let max_pct = if i + 1 == n {
                 100 // 大核簇恒 100
@@ -135,6 +143,7 @@ impl CpuWriter {
             let max = (base as i64 * max_pct as i64 * derate as i64) / (100 * 100);
             let min = (base as i64 * lv.0 as i64) / 100;
             let (min, max) = if min > max { (max, max) } else { (min, max) }; // S1
+            targets.push((min, max));
 
             // 写入顺序：扩张方向先写，避免 min>max 被 cpufreq 拒绝
             let cur_max = self.read_freq(pol, "scaling_max_freq").unwrap_or(max);
@@ -146,8 +155,18 @@ impl CpuWriter {
                 self.write_freq(pol, "scaling_max_freq", max);
             }
         }
+        self.targets = targets;
         self.applied = true;
         Ok(())
+    }
+
+    /// 最近一次 apply 的目标值 (dir, min_khz, max_khz)，供 cpufreq 守卫回写
+    pub fn guard_targets(&self) -> Vec<(PathBuf, i64, i64)> {
+        self.policies
+            .iter()
+            .zip(self.targets.iter())
+            .map(|(p, (mn, mx))| (p.dir.clone(), *mn, *mx))
+            .collect()
     }
 
     /// 还原原值（退出/SIGTERM）
