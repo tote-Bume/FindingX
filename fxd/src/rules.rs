@@ -34,7 +34,6 @@ pub struct Config {
     pub cool_up_ms: u64,       // 升档冷却
     pub cool_down_ms: u64,     // 降档间隔
     pub fas_thermal: bool,     // 温度乘法折减
-    pub ifas_mode: bool,       // legacy：IFAS ioctl 投递
 }
 
 impl Default for Config {
@@ -69,7 +68,6 @@ impl Default for Config {
             cool_up_ms: 5000,
             cool_down_ms: 10000,
             fas_thermal: false,
-            ifas_mode: false,
         }
     }
 }
@@ -211,7 +209,6 @@ pub fn parse_config(text: &str) -> Config {
             "FAS_COOL_UP" => c.cool_up_ms = v.parse::<u64>().unwrap_or(5000).clamp(0, 60000),
             "FAS_COOL_DOWN" => c.cool_down_ms = v.parse::<u64>().unwrap_or(10000).clamp(0, 120000),
             "FAS_THERMAL" => c.fas_thermal = parse_bool(v),
-            "IFAS_MODE" => c.ifas_mode = parse_bool(v),
             "KERNEL_PROFILE" => {
                 let t = v.trim();
                 if !t.is_empty() {
@@ -315,13 +312,12 @@ mod tests {
     #[test]
     fn parses_fas_config() {
         let c = parse_config(
-            "FAS_MODE=1\nFAS_BOOST_UP=120\nFAS_BOOST_DOWN=85\nFAS_THERMAL=1\nIFAS_MODE=1\n",
+            "FAS_MODE=1\nFAS_BOOST_UP=120\nFAS_BOOST_DOWN=85\nFAS_THERMAL=1\n",
         );
         assert!(c.fas_mode);
         assert_eq!(c.boost_up_pct, 120);
         assert_eq!(c.boost_down_pct, 85);
         assert!(c.fas_thermal);
-        assert!(c.ifas_mode);
         assert_eq!(c.short_ms, 500);
         assert_eq!(c.long_ms, 5000);
     }

@@ -142,3 +142,23 @@ copy_from_user(sp, arg, 0x28)          // 包大小 40 字节，确认
 - `perfmgr_notify_qudeq` 在 6.18 中不再作为导出符号出现，但 CPU 分支仍按 40 字节包处理，行为未变。
 
 策略识别：`customize.sh` 在刷入时读 `uname -r` 写入 `KERNEL_PROFILE`；`fxd` 启动时若为 `auto` 则现场读 `/proc/sys/kernel/osrelease`，只有 `6.18` 允许启用 SF 通道。
+
+## 10. Xs 分支逐项核对（2026-11-08，Finding XS 4.0.02）
+
+对照 §8 修正清单，逐项核对 Xs 分支 `fxd` 的落实状态：
+
+| # | deepseek 产出的问题 | Xs 落实状态 | 代码位置 |
+|---|---|---|---|
+| 1 | 声称 `enable_gpu_policy` 无读取点 | ✅ `params_prepare` 按配置写 1，备份/还原齐全；真机反馈后 `ENABLE_GPU_POLICY` 默认 0（4.1.2 起） | `main.rs params_prepare` |
+| 2 | `do_connect(pid,0,…)` 当"连接"用 | ✅ engage = `connect(tid, api=1)`；disengage = gpu_end + cpu + `connect(api=0)` → `do_maxfreq_release` | `cmd_run` engage/disengage 闭包 |
+| 3 | GPU boost 发 1 / release 发 0（帧语义反转） | ✅ engaged 期间每帧成对发 (1, 0)，间隔 = 帧周期 | `cmd_run` 帧节奏投递段 |
+| 4 | `REFRESH_MS` 800/1000 续期 | ✅ 已删除：engaged 按帧节奏持续投递，空闲 200ms 轮询，内核 `delay_num_frame` 超时兜底 | `cmd_run` |
+| 5 | `push_sf`/`ENABLE_SF` 死通道 | ✅ 按附录三代对照演进：0x4040672d 在 6.18 ko（52 参数版）真实存在，保留 `ENABLE_SF_IOCTL` 开关 + `sf_allowed` 仅 6.18 放行，默认 0。§8-5 的"整个删除"基于旧 ko 结论，已被附录修正 | `main.rs ioctl_sf / sf_allowed` |
+| 6 | 温控/BOOST_MAX_MS 用户态棘轮 | ✅ 保留 Ceiling（分级 + 迟滞 + 上升率预判），释放动作不依赖 connect(0) | `cmd_run` 温度段 |
+| 7 | SF 引擎照搬 sf-smooth | ✅ `sf.conf` 由 post-fs-data 写入 `debug.sf.*` | `sf.conf / post-fs-data.sh` |
+
+补充核对结论：
+
+- 全仓无 `REFRESH_MS` / `push_sf` / `BOOST_MAX_MS` / `do_connect` 残留（仅本报告的历史记录中提及）；`rules.rs` 的 Config 字段干净。
+- CPU 包 startend 恒 0（CPU 通道前置判断，§2）；固定 identifier 防 25 项防泄漏瞬断（§4）；`ifas_enable` 每 5s 守护重置（§4 防泄漏路径容错）；退出时 disengage + ceiling 还原 + params 还原，链路完整（§9 残余风险 1/2 已覆盖）。
+- 本节同时清理：`IFAS_MODE` 死配置键——`rules.rs` 解析该键但 `cmd_run` 从未使用（FAS 合并时遗留）；IFAS ioctl 投递本来就是 `cmd_run` 的默认路径。设备上旧 conf 残留的 `IFAS_MODE=0` 行会被 `load_config` 的未知键分支忽略，无需手动清理。
