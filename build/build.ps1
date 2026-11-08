@@ -28,6 +28,10 @@ try {
 Write-Host "==> sync fxd" -ForegroundColor Cyan
 Copy-Item fxd\target\aarch64-linux-android\release\fxd findingx\bin\fxd -Force
 
+Write-Host "==> webui (tsc)" -ForegroundColor Cyan
+python build\webui.py
+if ($LASTEXITCODE -ne 0) { throw "webui build failed" }
+
 Write-Host "==> pack" -ForegroundColor Cyan
 python build\pack.py --version $Version --code $Code
 if ($LASTEXITCODE -ne 0) { throw "pack failed" }

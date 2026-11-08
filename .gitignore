@@ -9,3 +9,4 @@ archive/xt/*.apk
 archive/xt/*.idsig
 archive/xt/apkxt/build/
 release/CubePayload/
+findingx/webroot-src/dist/

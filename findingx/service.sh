@@ -41,6 +41,28 @@ fi
 
 log "=== service start ==="
 
+# SF cpuset（SF-Smooth 补全项）：SF_BOOST_CPUSET=1 时把 surfaceflinger
+# 放进指定 cpuset 组。运行时生效，不需重启；改 sf.conf 后重启服务应用。
+# 放在 ENABLED 检查之前：ENABLED=0（仅 SF 引擎）时同样生效。
+SF_BOOST_CPUSET=$(grep -m1 '^SF_BOOST_CPUSET=' "$DATA/sf.conf" 2>/dev/null | cut -d= -f2-)
+[ -z "$SF_BOOST_CPUSET" ] && SF_BOOST_CPUSET=0
+if [ "$SF_BOOST_CPUSET" = "1" ]; then
+    GROUP=$(grep -m1 '^SF_CPUSET_GROUP=' "$DATA/sf.conf" 2>/dev/null | cut -d= -f2-)
+    [ -z "$GROUP" ] && GROUP=top-app
+    CSET_DIR="/dev/cpuset/$GROUP"
+    if [ -d "$CSET_DIR" ] && [ -w "$CSET_DIR/tasks" ]; then
+        N=0
+        for p in $(pidof surfaceflinger 2>/dev/null); do
+            if echo "$p" > "$CSET_DIR/tasks" 2>/dev/null; then
+                N=$((N + 1))
+            fi
+        done
+        log "sf cpuset: 已移动 $N 个 surfaceflinger 进程到 $GROUP"
+    else
+        log "! sf cpuset: 组不存在或不可写：$CSET_DIR"
+    fi
+fi
+
 # 侧载 ifas.ko：仅在 SIDELOAD=1 时尝试。
 # 1.10.4 起默认关闭：insmod -f 强制加载未签名 ko 在 Zygisk/LSPosed
 # 环境会把内核拖死（开机卡死，需安全模式恢复）。

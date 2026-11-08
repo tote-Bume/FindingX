@@ -162,3 +162,58 @@ copy_from_user(sp, arg, 0x28)          // 包大小 40 字节，确认
 - 全仓无 `REFRESH_MS` / `push_sf` / `BOOST_MAX_MS` / `do_connect` 残留（仅本报告的历史记录中提及）；`rules.rs` 的 Config 字段干净。
 - CPU 包 startend 恒 0（CPU 通道前置判断，§2）；固定 identifier 防 25 项防泄漏瞬断（§4）；`ifas_enable` 每 5s 守护重置（§4 防泄漏路径容错）；退出时 disengage + ceiling 还原 + params 还原，链路完整（§9 残余风险 1/2 已覆盖）。
 - 本节同时清理：`IFAS_MODE` 死配置键——`rules.rs` 解析该键但 `cmd_run` 从未使用（FAS 合并时遗留）；IFAS ioctl 投递本来就是 `cmd_run` 的默认路径。设备上旧 conf 残留的 `IFAS_MODE=0` 行会被 `load_config` 的未知键分支忽略，无需手动清理。
+
+## 11. IFAS-Steady 1.0.0 / SF-Smooth 1.0.0 对照补记（2026-11-08）
+
+两份原始模块（deepseek 产出的 1.0.0 版）与本仓库实现逐项对照后的补充结论。
+
+### 11.1 IFAS-Steady 1.0.0 的 TTD 语义矛盾
+
+IFAS-Steady 1.0.0 README「技术背景」称：**"模块内部用 ktime_get() 计算 TTD，用户态
+只需给绝对纳秒时间戳"**，并按「负载高 → 投递 SF 包（低 TTD）+ GPU 包」设计补频。
+
+这与本报告 §2/§5 的反汇编结论直接冲突：GPU 包 +0x04 是 **startend**（1 = 帧开始，
+0 = 帧结束），内核自己调 `ktime_get()` 两次存入 `[buffer+0x58]` / `[buffer+0x60]`，
+**(end − start) 才是内核眼中的帧时长**——用户态给什么都不参与计算。
+
+因此 1.0.0 的整条投递语义（SF 低 TTD 包 + GPU 包 + `HOLD_MS`/`COOLDOWN_MS`/
+`REFRESH_MS` 节流）建立在对 ABI 的误读上，与本报告 §8-3/§8-4 的修正一致。
+Xs 分支（fxd）不采用该语义。
+
+注意：SF 包（64 B，仅 6.18 ko）的 +0x04 语义尚无反汇编结论（附录只推断出字段布局），
+"绝对时间戳"的说法在 SF 通道上**未证伪也未证实**——6.18 真机 Phase 1 验证时一并核对。
+
+### 11.2 `*_store` 的 MHz→kHz 不对称
+
+IFAS-Steady 记录：`*_store` 接收 MHz 后 ×1000 存 kHz，`*_show` 直接返回存储值，
+因此「写 1200 读回 1200000」是预期行为而非 bug。
+
+对 fxd 的影响：`fx.sh param` 只读；WebUI `param_set_many` 写后回读显示原值，
+无单位换算需求。但用户**手动写参数**时必须知道这一不对称（写 MHz，读 kHz）。
+`params_prepare` / `params_apply_saved` 写的参数（ifas_enable、enable_gpu_policy、
+fixed_target_fps 等）均为整数计数，不受影响。
+
+### 11.3 SF-Smooth 1.0.0 与 findingx sf.conf 差异
+
+| 键 | SF-Smooth 1.0.0 默认 | findingx 默认 | 说明 |
+|---|---|---|---|
+| `SF_PREDICTIVE_BACKPRESSURE` | 1 | 0 | 桌面滑动低负载动画易误判丢帧（4.2.14 真机反馈） |
+| `SF_LAYER_CACHING` | 1 | 0 | 保守化 |
+| `SF_FRAME_RATE_OVERRIDE` | 1 | 0 | 系统动画频繁切 60/120/144（4.2.14） |
+| `SF_FRAME_RATE_MULTIPLE_THRESHOLD` | 0.9 | 0 | 随 OVERRIDE 关闭 |
+| `SF_LATCH_UNSIGNALED` | 0 | 0 | 一致 |
+| `SF_BOOST_CPUSET` | 1 | **缺失** | 本次补全（Finding XS 4.0.03） |
+| `SF_CPUSET_GROUP` | top-app | **缺失** | 本次补全 |
+
+差异是有意的"低风险优先"用户决策，非残留缺陷；唯一功能缺口是 cpuset 调度，
+已在 4.0.03 补全（sf.conf + service.sh，运行时生效）。
+
+### 11.4 IFAS-Steady conf 键 → fxd 对照
+
+| IFAS-Steady 1.0.0 | fxd 对应 | 说明 |
+|---|---|---|
+| `REFRESH_MS=800` 续期 | 无（已删除，§8-4） | 停止投递 → 内核 `delay_num_frame` 超时自动释放 |
+| `HOLD_MS` / `COOLDOWN_MS` | `BUSY_LOW` + `RELEASE_CONFIRM` + `COOLDOWN_MS` | 释放由拍数确认 + 冷却承担，不靠续期 |
+| `ENABLE_GPU=1` | `ENABLE_GPU_EVENTS`（默认 0，4.1.2 真机反馈） | GPU 帧配对语义不同（§8-3） |
+| `CEILING_PCT=100` | `TEMP_LIMIT/TEMP_STAGES` + `Ceiling`（超温压频） | 温控换成温度驱动形态，默认关闭（TEMP_LIMIT=0） |
+| `LOG_LEVEL` | 日志常开 + `fx.sh log` | — |
