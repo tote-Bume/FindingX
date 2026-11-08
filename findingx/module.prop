@@ -1,6 +1,6 @@
 id=findingx
-name=Finding X NEXT
-version=2.2.21
-versionCode=10076
-author=Your Zenith Kismet.
-description=Finding X：IFAS（ifas.ko 帧感知调频）+ SF（SurfaceFlinger）双引擎合一。2.2.21 工程整理：XT 线归档、移除内置 ko（包体 -1.2MB）、构建入口统一为 build/build.ps1 + build/pack.py、文档合并为三代内核对照。
+name=Finding XS
+version=4.0.00
+versionCode=40000
+author=@酷安 YouZenKim @酷安 关于被取名困扰这事儿
+description=CUBE 帧感知混合方案：SurfaceFlinger 帧时间采样 + cpufreq 百分比直写 + Cube 写入通道接管。

@@ -1,6 +1,6 @@
 #!/system/bin/sh
 #
-# Finding X - KernelSU WebUI 后端
+# Finding XS - KernelSU WebUI 后端
 #
 # 前端通过 ksu.exec("sh webui.sh <action> [arg]") 调用。
 # 文本内容（配置/日志）一律 base64 传输，避免 shell/JSON 双重转义。

@@ -53,7 +53,7 @@ def main():
     ap.add_argument("--stage-suffix", default=None)
     args = ap.parse_args()
 
-    out = args.out or os.path.join(ROOT, "FindingX-%s-%s.zip" % (args.version, args.code))
+    out = args.out or os.path.join(ROOT, "FindingXS-%s-%s.zip" % (args.version, args.code))
     stage = os.path.join(os.environ.get("TMPDIR", "/tmp"),
                          "fx-stage-" + args.version + "-" + str(args.code))
     if os.path.exists(stage):

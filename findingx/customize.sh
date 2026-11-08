@@ -1,6 +1,6 @@
 #!/system/bin/sh
 #
-# Finding X - customize.sh
+# Finding XS - customize.sh
 #
 # 只做环境检查与数据目录初始化，不修改任何内核状态。
 # 文件由 Magisk/KernelSU 自动解压到 $MODPATH。
@@ -9,7 +9,7 @@
 SKIPUNZIP=0
 
 ui_print "****************************************"
-ui_print " Finding X, Achieving Success"
+ui_print " Finding XS, Achieving Success"
 ui_print " IFAS + SF 双引擎（反汇编修正版）"
 ui_print "****************************************"
 

@@ -1,6 +1,6 @@
 #!/system/bin/sh
 #
-# Finding X - service.sh
+# Finding XS - service.sh
 #
 # 开机（late_start/service 阶段）拉起 fxd 守护进程。
 # fxd 自身完成：内核参数备份与校准 → 采样循环 → 退出时全量还原。

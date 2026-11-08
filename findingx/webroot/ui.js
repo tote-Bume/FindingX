@@ -1,5 +1,5 @@
 /*
- * Finding X — :core:ui
+ * Finding XS — :core:ui
  * 共享行为模块：只依赖 designsystem.css 的令牌，不依赖任何页面。
  *
  * 职责边界：
@@ -15,7 +15,7 @@
   /* ============ i18n ============ */
   const STRINGS = {
     zh: {
-      "app.title": "Finding X",
+      "app.title": "Finding XS",
       "nav.dash": "仪表盘", "nav.conf": "配置", "nav.log": "日志",
       "dash.kernel": "内核通道", "dash.stats": "统计", "dash.state": "状态",
       "dash.frames": "已投递帧", "dash.events": "ioctl 事件",
@@ -60,7 +60,7 @@
       "state.error": "加载失败", "state.retry": "重试"
     },
     en: {
-      "app.title": "Finding X",
+      "app.title": "Finding XS",
       "nav.dash": "Dashboard", "nav.conf": "Config", "nav.log": "Logs",
       "dash.kernel": "Kernel channels", "dash.stats": "Statistics", "dash.state": "State",
       "dash.frames": "Frames delivered", "dash.events": "ioctl events",

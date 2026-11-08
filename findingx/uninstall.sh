@@ -1,6 +1,6 @@
 #!/system/bin/sh
 #
-# Finding X - uninstall.sh
+# Finding XS - uninstall.sh
 #
 # 先让 fxd 走一遍正常的退出还原（SIGTERM → 内核参数/频率上限原值写回），
 # 再清数据目录。SF 属性是开机时读取的，卸载后下次开机自然回到系统默认，
