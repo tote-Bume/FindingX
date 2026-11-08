@@ -15,7 +15,8 @@
 
 <!-- ===== 紧凑顶栏（不是大 Hero）===== -->
 <header class="fx-topbar">
-  <h1 class="fx-h1">Finding <em>X</em></h1>
+  <h1 class="fx-h1">Finding <em>XS</em></h1>
+  <span class="fx-micro fx-dim" id="appVer" style="margin-left:8px"></span>
   <div class="fx-topactions">
     <button class="fx-iconbtn fx-iconbtn--round" id="bDashRefresh" aria-label="刷新">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17.65 6.35A8 8 0 1 0 19.73 14h-2.08A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg>
@@ -749,6 +750,8 @@
     const st = j.state || {};
     lastState = st;
     running = !!j.running;
+    const appVer = $("appVer");
+    if (appVer) appVer.textContent = j.version ? "v" + j.version : "";
 
     setBadge("sRun", running ? "on" : "off", running ? "运行中" : "已停止");
     setBadge("sEng", st.engaged ? "primary" : "off", st.engaged ? FX.t("dash.delivering") : FX.t("dash.idle"));
