@@ -26,6 +26,15 @@ pub struct Config {
     pub app_levels: Vec<(String, u8)>,
     pub enable_sf_ioctl: bool,
     pub kernel_profile: String,
+    pub fas_mode: bool,        // FAS：帧时间直控（放弃 IFAS 决策）
+    pub boost_up_pct: i32,     // 短窗升档阈值（目标 ×115）
+    pub boost_down_pct: i32,   // 慢窗降档阈值（目标 ×90）
+    pub short_ms: u64,         // 快窗
+    pub long_ms: u64,          // 慢窗
+    pub cool_up_ms: u64,       // 升档冷却
+    pub cool_down_ms: u64,     // 降档间隔
+    pub fas_thermal: bool,     // 温度乘法折减
+    pub ifas_mode: bool,       // legacy：IFAS ioctl 投递
 }
 
 impl Default for Config {
@@ -52,6 +61,15 @@ impl Default for Config {
             app_levels: Vec::new(),
             enable_sf_ioctl: false,
             kernel_profile: "auto".to_string(),
+            fas_mode: false,
+            boost_up_pct: 115,
+            boost_down_pct: 90,
+            short_ms: 500,
+            long_ms: 5000,
+            cool_up_ms: 5000,
+            cool_down_ms: 10000,
+            fas_thermal: false,
+            ifas_mode: false,
         }
     }
 }
@@ -185,6 +203,15 @@ pub fn parse_config(text: &str) -> Config {
             }
             "SCAN_MS" => c.scan_ms = v.parse::<u64>().unwrap_or(d.scan_ms).clamp(100, 10000),
             "ENABLE_SF_IOCTL" => c.enable_sf_ioctl = parse_bool(v),
+            "FAS_MODE" => c.fas_mode = parse_bool(v),
+            "FAS_BOOST_UP" => c.boost_up_pct = v.parse::<i32>().unwrap_or(115).clamp(100, 200),
+            "FAS_BOOST_DOWN" => c.boost_down_pct = v.parse::<i32>().unwrap_or(90).clamp(50, 100),
+            "FAS_SHORT_MS" => c.short_ms = v.parse::<u64>().unwrap_or(500).clamp(100, 5000),
+            "FAS_LONG_MS" => c.long_ms = v.parse::<u64>().unwrap_or(5000).clamp(1000, 60000),
+            "FAS_COOL_UP" => c.cool_up_ms = v.parse::<u64>().unwrap_or(5000).clamp(0, 60000),
+            "FAS_COOL_DOWN" => c.cool_down_ms = v.parse::<u64>().unwrap_or(10000).clamp(0, 120000),
+            "FAS_THERMAL" => c.fas_thermal = parse_bool(v),
+            "IFAS_MODE" => c.ifas_mode = parse_bool(v),
             "KERNEL_PROFILE" => {
                 let t = v.trim();
                 if !t.is_empty() {
@@ -283,5 +310,30 @@ mod tests {
         assert_eq!(c.ident, 0xDEAD_BEEF01);
         assert_eq!(c.app_levels.len(), 2);
         assert_eq!(c.app_levels[1].1, 4, "level clamped to 4");
+    }
+
+    #[test]
+    fn parses_fas_config() {
+        let c = parse_config(
+            "FAS_MODE=1\nFAS_BOOST_UP=120\nFAS_BOOST_DOWN=85\nFAS_THERMAL=1\nIFAS_MODE=1\n",
+        );
+        assert!(c.fas_mode);
+        assert_eq!(c.boost_up_pct, 120);
+        assert_eq!(c.boost_down_pct, 85);
+        assert!(c.fas_thermal);
+        assert!(c.ifas_mode);
+        assert_eq!(c.short_ms, 500);
+        assert_eq!(c.long_ms, 5000);
+    }
+
+    #[test]
+    fn fas_range_clamps() {
+        let c = parse_config(
+            "FAS_BOOST_UP=50\nFAS_BOOST_DOWN=200\nFAS_SHORT_MS=5\nFAS_LONG_MS=99999\n",
+        );
+        assert_eq!(c.boost_up_pct, 100, "clamped to 100");
+        assert_eq!(c.boost_down_pct, 100, "clamped to 100");
+        assert_eq!(c.short_ms, 100);
+        assert_eq!(c.long_ms, 60000);
     }
 }

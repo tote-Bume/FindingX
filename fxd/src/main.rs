@@ -20,6 +20,10 @@ use std::thread;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 use fxd::rules::{app_level, parse_config, profile_of, sf_allowed, Config};
+use fxd::engine;
+use fxd::sampler;
+use fxd::writer::CpuWriter;
+use std::path::Path;
 
 // ---------------- 常量 ----------------
 
@@ -1116,6 +1120,124 @@ struct Stats {
 }
 
 #[allow(unused_assignments)]
+// ---------------- FAS 模式：帧时间直控 ----------------
+
+fn run_fas(cfg: &Config) -> i32 {
+    // IFAS 隔离：存在则停用其策略，避免与直写双写冲突
+    if Path::new("/sys/module/ifas").exists() {
+        let p = format!("{}/ifas_enable", PARAM_DIR);
+        if fs::read_to_string(&p)
+            .map(|s| s.trim().to_string())
+            .unwrap_or_default()
+            != "0"
+        {
+            if fs::write(&p, "0").is_ok() {
+                logf("fas: IFAS 策略停摆（ifas_enable=0），cpufreq 由 FAS 接管");
+            }
+        }
+    }
+
+    let mut w = CpuWriter::discover();
+    w.recover_from_bak();
+    w.backup();
+    if w.count() == 0 {
+        logf("fas: 未发现 cpufreq policy，退出");
+        let _ = fs::remove_file(PID_PATH);
+        return 1;
+    }
+
+    let ecfg = engine::FasCfg {
+        boost_up_pct: cfg.boost_up_pct,
+        boost_down_pct: cfg.boost_down_pct,
+        short_ms: cfg.short_ms,
+        long_ms: cfg.long_ms,
+        cool_up_ns: cfg.cool_up_ms * 1_000_000,
+        cool_down_ns: cfg.cool_down_ms * 1_000_000,
+    };
+    let mut st = engine::FasState::default();
+    let hal_temp = Arc::new(HalTemp::new());
+    let mut temp = Thermal::new(hal_temp);
+    temp.probe();
+    let target_ns = 1_000_000_000u64 / cfg.target_fps.max(1) as u64;
+    let mut due = Instant::now();
+    let mut state_due = Instant::now();
+    let mut last_ft: Option<u32> = None;
+    logf(&format!(
+        "fas: 启动（fps={} boost={}/{} 窗={}/{}ms 冷却={}/{}ms thermal={}）",
+        cfg.target_fps,
+        cfg.boost_up_pct,
+        cfg.boost_down_pct,
+        cfg.short_ms,
+        cfg.long_ms,
+        cfg.cool_up_ms,
+        cfg.cool_down_ms,
+        cfg.fas_thermal
+    ));
+
+    loop {
+        if STOP.load(Ordering::SeqCst) {
+            break;
+        }
+        let now = Instant::now();
+        if now < due {
+            sleep(due - now);
+            continue;
+        }
+        due = now + Duration::from_millis(cfg.short_ms.max(200));
+
+        // 前台门控
+        let fg = sampler::foreground_pkg();
+        let active = cfg.target_apps.is_empty()
+            || fg.as_deref().map_or(false, |p| {
+                cfg.target_apps.iter().any(|t| p == t || p.starts_with(t))
+            });
+        let (last_stamp, intervals) = sampler::sample();
+        let temp_c = temp.read();
+
+        if !active || intervals.is_empty() {
+            if st.level != 0 {
+                st.level = 0;
+                let _ = w.apply(0, temp_c, cfg.fas_thermal);
+                logf("fas: 无目标应用 → 深度省电档（0）");
+            }
+        } else if let Some(lv) = st.feed(&ecfg, last_stamp, &intervals, target_ns) {
+            let _ = w.apply(lv as usize, temp_c, cfg.fas_thermal);
+            logf(&format!(
+                "fas: level={} ft={}µs derate={}",
+                lv,
+                sampler::median_us(&intervals).unwrap_or(0),
+                if cfg.fas_thermal { engine::derate(temp_c) } else { 100 }
+            ));
+        }
+        last_ft = sampler::median_us(&intervals);
+
+        if Instant::now() >= state_due {
+            state_due = Instant::now() + Duration::from_secs(1);
+            let fas_target_us = target_ns / 1000;
+            write_state(&format!(
+                "{{\"engaged\":{},\"tid\":0,\"busy\":{},\"temp\":{},\"overTemp\":false,\"ceilingLow\":false,\"frames\":{},\"events\":{},\"engages\":{},\"releases\":{},\"dev\":true,\"kernel\":\"{}\",\"kernelProfile\":\"{}\",\"fasLevel\":{},\"fasFt\":{},\"fasTarget\":{}}}",
+                st.level > 0,
+                last_ft.unwrap_or(0),
+                temp_c,
+                0,
+                0,
+                st.level as u64,
+                0,
+                detect_kernel(),
+                profile_of(&detect_kernel(), &cfg.kernel_profile),
+                st.level,
+                last_ft.unwrap_or(0),
+                fas_target_us
+            ));
+        }
+    }
+
+    logf("fas: 退出，还原 cpufreq 原值");
+    let _ = w.restore();
+    let _ = fs::remove_file(PID_PATH);
+    0
+}
+
 fn cmd_run() -> i32 {
     // 防双实例：pidfile 里的进程还活着就直接退出。
     // service.sh 与 watchdog 可能同时拉起，双实例会重复投递事件。
@@ -1160,6 +1282,14 @@ fn cmd_run() -> i32 {
     if !cfg.enabled {
         logf("ENABLED=0，守护退出（不修改任何内核状态）");
         return 0;
+    }
+
+    // FAS 模式：帧时间直控（放弃 IFAS 决策），cpufreq 百分比直写
+    if cfg.fas_mode {
+        logf("mode: FAS（帧时间直控，IFAS 决策停用）");
+        let rc = run_fas(&cfg);
+        let _ = fs::remove_file(PID_PATH);
+        return rc;
     }
 
     params_prepare(&cfg);

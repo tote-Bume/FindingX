@@ -2,3 +2,7 @@
 //! 单独成 lib，便于 `cargo test --lib` 在 host 上运行。
 
 pub mod rules;
+
+pub mod engine;
+pub mod sampler;
+pub mod writer;
