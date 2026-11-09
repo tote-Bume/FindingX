@@ -1791,11 +1791,16 @@ fn cmd_run() -> i32 {
                 last_release = Some(Instant::now());
                 if over_temp {
                     logf(&format!("release: 超温保护 busy={}%", busy));
+                } else if !cfg.target_apps.is_empty() && tid == 1 {
+                    logf("release: 目标应用不在前台");
                 } else {
                     logf(&format!("release: busy={}% 连续{}拍", busy, low_cnt));
                 }
             }
         } else if !over_temp
+            // 目标应用不在前台（tid=1）时不做全局投递：否则会 engage 后
+            // 立刻被 should_release 的“非目标前台”条件释放，形成空转
+            && (cfg.target_apps.is_empty() || tid != 1)
             && busy >= eff_high
             && fd >= 0
             && last_release
