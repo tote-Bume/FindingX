@@ -217,3 +217,30 @@ fixed_target_fps 等）均为整数计数，不受影响。
 | `ENABLE_GPU=1` | `ENABLE_GPU_EVENTS`（默认 0，4.1.2 真机反馈） | GPU 帧配对语义不同（§8-3） |
 | `CEILING_PCT=100` | `TEMP_LIMIT/TEMP_STAGES` + `Ceiling`（超温压频） | 温控换成温度驱动形态，默认关闭（TEMP_LIMIT=0） |
 | `LOG_LEVEL` | 日志常开 + `fx.sh log` | — |
+
+## 12. SF 兼容模式（4.0.05，6.6/6.12 用户态替代）
+
+6.18 的 SF 通道（0x4040672d）在旧内核不存在。4.0.04 起 SF 不再按内核版本门控，
+连续 3 次 ioctl 失败后进入降级；4.0.05 起降级不再只是暂停，而是自动切换到
+用户态兼容层 `sf_compat`（`fxd/src/sf_compat.rs`）：
+
+| 内核 SF 语义 | 用户态等价实现 |
+|---|---|
+| 采样来源：SF 帧事件（TTD） | `dumpsys SurfaceFlinger --latency` 帧间隔 |
+| jank 判定：TTD 超过 `sf_golden_ns` | 帧间隔 > 目标帧预算 ×110% |
+| `sf_jank_ratio_l0-2` | `SF_JANK_RATIO_L0/1/2`（默认 10/20/30%） |
+| `sf_frame_match_count` | `SF_MATCH_COUNT`（默认 8 帧窗口） |
+| `sf_base_freq_l0-2` | 三档映射到 `engine::LEVELS` 下标 1/3/5（40/70、60/95、80/100） |
+| `sf_stepup/down_scaling` | 升档直达目标档；降档需连续 2 个正常窗口（迟滞） |
+| 内核直写 cpufreq | `CpuWriter::apply` + `guard` 回写 |
+
+触发与退出：
+
+- `SF_COMPAT=auto`（默认）在 SF ioctl 连续失败（旧内核无 0x4040672d）后接管；
+  `1` = 强制启用，`0` = 关闭（保持 60s 探测）。
+- 接管前写 `ifas_enable=0` 避免与内核策略双写；退出时 `CpuWriter::restore()` 还原。
+- 日志前缀 `sf-compat:`，`state.json` 带 `"sfCompat":true`；每 5 秒输出
+  level / GPU 频率 / 各 policy 的 min-max 实测值。
+
+局限：仍然依赖 `dumpsys SurfaceFlinger --latency` 作为帧时间来源（与 FAS 模式
+相同），不是 hook libgui；帧时间口径与内核 SF 的 TTD 有差异，属已知边界。

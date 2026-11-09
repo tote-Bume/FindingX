@@ -25,6 +25,11 @@ pub struct Config {
     pub level: u8,
     pub app_levels: Vec<(String, u8)>,
     pub enable_sf_ioctl: bool,
+    pub sf_compat: u8,      // 0=off 1=on 2=auto（SF 降级后启用用户态兼容层）
+    pub sf_jank_l0: u32,
+    pub sf_jank_l1: u32,
+    pub sf_jank_l2: u32,
+    pub sf_match_count: u32,
     pub kernel_profile: String,
     pub fas_mode: bool,        // FAS：帧时间直控（放弃 IFAS 决策）
     pub boost_up_pct: i32,     // 短窗升档阈值（目标 ×115）
@@ -59,6 +64,11 @@ impl Default for Config {
             level: 2,
             app_levels: Vec::new(),
             enable_sf_ioctl: true,
+            sf_compat: 2,
+            sf_jank_l0: 10,
+            sf_jank_l1: 20,
+            sf_jank_l2: 30,
+            sf_match_count: 8,
             kernel_profile: "auto".to_string(),
             fas_mode: false,
             boost_up_pct: 115,
@@ -202,6 +212,17 @@ pub fn parse_config(text: &str) -> Config {
             }
             "SCAN_MS" => c.scan_ms = v.parse::<u64>().unwrap_or(d.scan_ms).clamp(100, 10000),
             "ENABLE_SF_IOCTL" => c.enable_sf_ioctl = parse_bool(v),
+            "SF_COMPAT" => {
+                c.sf_compat = match v.trim() {
+                    "1" => 1,
+                    "0" => 0,
+                    _ => 2, // auto
+                }
+            }
+            "SF_JANK_RATIO_L0" => c.sf_jank_l0 = v.parse::<u32>().unwrap_or(10).clamp(0, 100),
+            "SF_JANK_RATIO_L1" => c.sf_jank_l1 = v.parse::<u32>().unwrap_or(20).clamp(0, 100),
+            "SF_JANK_RATIO_L2" => c.sf_jank_l2 = v.parse::<u32>().unwrap_or(30).clamp(0, 100),
+            "SF_MATCH_COUNT" => c.sf_match_count = v.parse::<u32>().unwrap_or(8).clamp(2, 60),
             "FAS_MODE" => c.fas_mode = parse_bool(v),
             "FAS_BOOST_UP" => c.boost_up_pct = v.parse::<i32>().unwrap_or(115).clamp(100, 200),
             "FAS_BOOST_DOWN" => c.boost_down_pct = v.parse::<i32>().unwrap_or(90).clamp(50, 100),

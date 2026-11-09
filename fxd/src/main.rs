@@ -22,6 +22,7 @@ use std::time::{Duration, Instant};
 use fxd::rules::{app_level, parse_config, profile_of, Config};
 use fxd::engine;
 use fxd::sampler;
+use fxd::sf_compat;
 use fxd::guard::Guard;
 use fxd::writer::CpuWriter;
 use std::path::Path;
@@ -1123,6 +1124,38 @@ struct Stats {
 #[allow(unused_assignments)]
 // ---------------- FAS 模式：帧时间直控 ----------------
 
+/// 应用档位并同步 guard 目标（run_fas / run_sf_compat 共用）。
+fn apply_and_sync(w: &mut CpuWriter, guard: &Guard, lv: usize, temp_c: i32, thermal: bool) {
+    let _ = w.apply(lv, temp_c, thermal);
+    let targets = w.guard_targets();
+    guard.update(
+        targets
+            .iter()
+            .map(|(dir, min, max)| fxd::guard::Target {
+                dir: dir.clone(),
+                min: *min,
+                max: *max,
+            })
+            .collect(),
+    );
+    let t: Vec<String> = targets
+        .iter()
+        .map(|(dir, mn, mx)| {
+            let name = dir
+                .file_name()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            format!("{}={}/{}", name, mn, mx)
+        })
+        .collect();
+    logf(&format!(
+        "apply: level={} 目标[{}] gpu={}",
+        lv,
+        t.join(" "),
+        gpu_freq_str()
+    ));
+}
+
 fn read_val(p: &Path) -> String {
     fs::read_to_string(p)
         .map(|s| s.trim().to_string())
@@ -1179,36 +1212,6 @@ fn run_fas(cfg: &Config) -> i32 {
     };
     // cpufreq 守卫：外部（Cube/ZPerfCubeService）改写 scaling_min/max_freq 后回写 FAS 目标
     let guard = Guard::start();
-    fn apply_and_sync(w: &mut CpuWriter, guard: &Guard, lv: usize, temp_c: i32, thermal: bool) {
-        let _ = w.apply(lv, temp_c, thermal);
-        let targets = w.guard_targets();
-        guard.update(
-            targets
-                .iter()
-                .map(|(dir, min, max)| fxd::guard::Target {
-                    dir: dir.clone(),
-                    min: *min,
-                    max: *max,
-                })
-                .collect(),
-        );
-        let t: Vec<String> = targets
-            .iter()
-            .map(|(dir, mn, mx)| {
-                let name = dir
-                    .file_name()
-                    .map(|s| s.to_string_lossy().into_owned())
-                    .unwrap_or_default();
-                format!("{}={}/{}", name, mn, mx)
-            })
-            .collect();
-        logf(&format!(
-            "fas: 遥测 level={} 目标[{}] gpu={}",
-            lv,
-            t.join(" "),
-            gpu_freq_str()
-        ));
-    }
     let mut st = engine::FasState::default();
     let hal_temp = Arc::new(HalTemp::new());
     let mut temp = Thermal::new(hal_temp);
@@ -1315,6 +1318,140 @@ fn run_fas(cfg: &Config) -> i32 {
     guard.stop();
     let _ = w.restore();
     let _ = fs::remove_file(PID_PATH);
+    0
+}
+
+
+// ---------------- SF 兼容模式：6.6/6.12 用户态替代 ----------------
+
+/// 内核无 SF 通道（0x4040672d）时的用户态等价实现：
+/// dumpsys 帧间隔 → jank 比例 → 三档基础频率直写（对齐内核 SF 策略语义）。
+fn run_sf_compat(cfg: &Config) -> i32 {
+    // 停 IFAS 决策，避免与用户态直写双写
+    if Path::new("/sys/module/ifas").exists() {
+        let p = param_path("ifas_enable");
+        let cur = fs::read_to_string(&p).unwrap_or_default();
+        if cur.trim() != "0" && write_str(&p, "0") {
+            logf("sf-compat: ifas_enable=0（内核策略停摆）");
+        }
+    }
+
+    let mut w = CpuWriter::discover();
+    w.recover_from_bak();
+    w.backup();
+    if w.count() == 0 {
+        logf("sf-compat: 未发现 cpufreq policy，退出");
+        return 1;
+    }
+
+    let golden_ns = 1_000_000_000u64 / cfg.target_fps.max(1) as u64;
+    let scfg = sf_compat::SfCompatCfg {
+        golden_ns,
+        jank_l0: cfg.sf_jank_l0,
+        jank_l1: cfg.sf_jank_l1,
+        jank_l2: cfg.sf_jank_l2,
+        match_count: cfg.sf_match_count,
+    };
+    let mut st = sf_compat::SfCompatState::default();
+    let guard = Guard::start();
+    let hal_temp = Arc::new(HalTemp::new());
+    let mut temp = Thermal::new(hal_temp);
+    temp.probe();
+
+    let mut due = Instant::now();
+    let mut state_due = Instant::now();
+    let mut tel_due = Instant::now();
+    logf(&format!(
+        "sf-compat: 启动（golden={}ns jank={}/{}/{}% match={}）",
+        golden_ns, scfg.jank_l0, scfg.jank_l1, scfg.jank_l2, scfg.match_count
+    ));
+
+    loop {
+        if STOP.load(Ordering::SeqCst) {
+            break;
+        }
+        let now = Instant::now();
+        if now < due {
+            sleep(due - now);
+            continue;
+        }
+        due = now + Duration::from_millis(200);
+
+        let fg = sampler::foreground_pkg();
+        let active = cfg.target_apps.is_empty()
+            || fg.as_deref().map_or(false, |p| {
+                cfg.target_apps.iter().any(|t| p == t || p.starts_with(t))
+            });
+        let (_stamp, intervals) = sampler::sample();
+        let temp_c = temp.read();
+
+        if !active || intervals.is_empty() {
+            if st.level != 0 {
+                st.level = 0;
+                apply_and_sync(
+                    &mut w,
+                    &guard,
+                    sf_compat::level_to_index(0),
+                    temp_c,
+                    cfg.fas_thermal,
+                );
+                logf("sf-compat: 无目标应用 → L0");
+            }
+        } else if let Some(lv) = st.feed(&intervals, &scfg) {
+            apply_and_sync(
+                &mut w,
+                &guard,
+                sf_compat::level_to_index(lv),
+                temp_c,
+                cfg.fas_thermal,
+            );
+            logf(&format!(
+                "sf-compat: level=L{} ft={}µs",
+                lv,
+                sampler::median_us(&intervals).unwrap_or(0)
+            ));
+        }
+
+        if Instant::now() >= state_due {
+            state_due = Instant::now() + Duration::from_secs(1);
+            write_state(&format!(
+                "{{\"engaged\":{},\"tid\":0,\"busy\":{},\"temp\":{},\"overTemp\":false,\"ceilingLow\":false,\"frames\":0,\"events\":0,\"engages\":0,\"releases\":0,\"dev\":true,\"kernel\":\"{}\",\"kernelProfile\":\"{}\",\"fasLevel\":{},\"sfCompat\":true}}",
+                st.level > 0,
+                sampler::median_us(&intervals).unwrap_or(0),
+                temp_c,
+                detect_kernel(),
+                profile_of(&detect_kernel(), &cfg.kernel_profile),
+                st.level
+            ));
+        }
+
+        if Instant::now() >= tel_due {
+            tel_due = Instant::now() + Duration::from_secs(5);
+            let mut parts = Vec::new();
+            for (dir, _mn, _mx) in w.guard_targets() {
+                let name = dir
+                    .file_name()
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                parts.push(format!(
+                    "{}={}/{}",
+                    name,
+                    read_val(&dir.join("scaling_min_freq")),
+                    read_val(&dir.join("scaling_max_freq"))
+                ));
+            }
+            logf(&format!(
+                "sf-compat: 实测 level={} gpu={} {}",
+                st.level,
+                gpu_freq_str(),
+                parts.join(" ")
+            ));
+        }
+    }
+
+    logf("sf-compat: 退出，还原 cpufreq 原值");
+    guard.stop();
+    let _ = w.restore();
     0
 }
 
@@ -1436,6 +1573,7 @@ fn cmd_run() -> i32 {
     let mut state_due = Instant::now();
     let mut sf_fail_cnt: u32 = 0;
     let mut sf_next_probe = Instant::now();
+    let mut switch_to_sf_compat = false;
 
     let ident = cfg.ident;
 
@@ -1473,6 +1611,9 @@ fn cmd_run() -> i32 {
 
     loop {
         if STOP.load(Ordering::SeqCst) {
+            break;
+        }
+        if switch_to_sf_compat {
             break;
         }
         // SIGUSR1：配置刚保存，立即重载（格式与 5s 轮询一致）
@@ -1713,9 +1854,14 @@ fn cmd_run() -> i32 {
                     if sf_fail_cnt == 1 {
                         logf("sf: SF ioctl 失败（当前内核可能无 0x4040672d），继续探测");
                     } else if sf_fail_cnt >= 3 {
-                        logf("sf: 连续 3 次失败，暂停 SF 发送 60s（CPU/GPU 通道不受影响）");
-                        sf_fail_cnt = 0;
-                        sf_next_probe = Instant::now() + Duration::from_secs(60);
+                        if cfg.sf_compat != 0 {
+                            logf("sf: 连续 3 次失败，启用用户态 SF 兼容模式（sf_compat）");
+                            switch_to_sf_compat = true;
+                        } else {
+                            logf("sf: 连续 3 次失败，暂停 SF 发送 60s（CPU/GPU 通道不受影响）");
+                            sf_fail_cnt = 0;
+                            sf_next_probe = Instant::now() + Duration::from_secs(60);
+                        }
                     }
                 }
             }
@@ -1766,6 +1912,11 @@ fn cmd_run() -> i32 {
     params_restore_all();
     write_state("{\"engaged\":false,\"exited\":true}");
     logf("fxd 退出：还原完成");
+    if switch_to_sf_compat {
+        let rc = run_sf_compat(&cfg);
+        let _ = fs::remove_file(PID_PATH);
+        return rc;
+    }
     0
 }
 
