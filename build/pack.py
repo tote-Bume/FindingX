@@ -107,7 +107,7 @@ def main():
                 fail("missing " + need)
 
         conf = z.read("config/findingx.conf").decode("utf-8")
-        for key in ("TEMP_LIMIT=0", "ENABLE_SF_IOCTL=0", "KERNEL_PROFILE=auto"):
+        for key in ("TEMP_LIMIT=0", "ENABLE_SF_IOCTL=1", "KERNEL_PROFILE=auto"):
             if key not in conf:
                 fail("config default drift: expected " + key)
 

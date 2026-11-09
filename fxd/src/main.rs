@@ -19,7 +19,7 @@ use std::sync::Arc;
 use std::thread;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
-use fxd::rules::{app_level, parse_config, profile_of, sf_allowed, Config};
+use fxd::rules::{app_level, parse_config, profile_of, Config};
 use fxd::engine;
 use fxd::sampler;
 use fxd::guard::Guard;
@@ -1434,6 +1434,8 @@ fn cmd_run() -> i32 {
     let mut stats = Stats { frames: 0, events: 0, engage_cnt: 0, release_cnt: 0 };
     let mut cfg_reload_due = Instant::now();
     let mut state_due = Instant::now();
+    let mut sf_fail_cnt: u32 = 0;
+    let mut sf_next_probe = Instant::now();
 
     let ident = cfg.ident;
 
@@ -1695,13 +1697,26 @@ fn cmd_run() -> i32 {
             if ioctl_pkg(fd, CMD_CPU, tid, 0, ident) {
                 stats.events += 1;
             }
-            // SF 通道（仅 ifas-12.ko / 6.18.21）：把帧预算投给内核 SF 策略。
-            // 旧 ko 没有 0x4040672d，调用只会返回 -1，所以由开关 + 内核策略共同控制。
-            let sf_ok = sf_allowed(&profile_of(&kernel, &cfg.kernel_profile));
-            if cfg.enable_sf_ioctl && sf_ok {
+            // SF 通道（4.0.04 起不再按内核版本门控）：所有内核都尝试发送。
+            // 旧内核 ifas 没有 0x4040672d，调用返回 -1；连续失败后自动降级为
+            // 每 60s 探测一次，CPU/GPU 通道不受影响。
+            if cfg.enable_sf_ioctl && Instant::now() >= sf_next_probe {
                 let frame_ns = (1_000_000_000u64 / cfg.target_fps.max(1) as u64) as u32;
                 if ioctl_sf(fd, tid, frame_ns) {
+                    if sf_fail_cnt > 0 {
+                        logf(&format!("sf: 通道恢复（此前连续失败 {} 次）", sf_fail_cnt));
+                    }
+                    sf_fail_cnt = 0;
                     stats.events += 1;
+                } else {
+                    sf_fail_cnt += 1;
+                    if sf_fail_cnt == 1 {
+                        logf("sf: SF ioctl 失败（当前内核可能无 0x4040672d），继续探测");
+                    } else if sf_fail_cnt >= 3 {
+                        logf("sf: 连续 3 次失败，暂停 SF 发送 60s（CPU/GPU 通道不受影响）");
+                        sf_fail_cnt = 0;
+                        sf_next_probe = Instant::now() + Duration::from_secs(60);
+                    }
                 }
             }
             // 帧计数：engaged 期间每次循环计一帧（与 GPU 开关解耦；

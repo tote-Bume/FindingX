@@ -89,6 +89,8 @@ fi
 #   6.6.x   36 参数，无 SF
 #   6.12.x  37 参数，无 SF
 #   6.18.x  52 参数，含 SF
+# 4.0.04 起 SF 通道不再按内核版本门控：所有内核都尝试发送，
+# 旧内核没有 0x4040672d，失败后自动降级为每 60s 探测一次。
 KREL=$(uname -r 2>/dev/null)
 [ -z "$KREL" ] && KREL=$(cat /proc/sys/kernel/osrelease 2>/dev/null)
 KMAJ=$(printf '%s' "$KREL" | cut -d. -f1)
@@ -96,16 +98,16 @@ KMIN=$(printf '%s' "$KREL" | cut -d. -f2)
 KPROFILE="$KMAJ.$KMIN"
 case "$KPROFILE" in
     6.6)
-        ui_print "- 内核 $KREL -> 策略 6.6（36 参数，无 SF 通道）"
+        ui_print "- 内核 $KREL -> 策略 6.6（36 参数；SF 通道仍会尝试，失败自动降级）"
         ;;
     6.12)
-        ui_print "- 内核 $KREL -> 策略 6.12（37 参数，无 SF 通道）"
+        ui_print "- 内核 $KREL -> 策略 6.12（37 参数；SF 通道仍会尝试，失败自动降级）"
         ;;
     6.18)
         ui_print "- 内核 $KREL -> 策略 6.18（52 参数，含 SF 通道 0x4040672d）"
         ;;
     *)
-        ui_print "- 内核 $KREL -> 未识别，按旧 ABI 运行（SF 保持关闭）"
+        ui_print "- 内核 $KREL -> 未识别，按旧 ABI 运行（SF 通道仍会尝试，失败自动降级）"
         KPROFILE="auto"
         ;;
 esac

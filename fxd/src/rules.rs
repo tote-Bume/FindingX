@@ -58,7 +58,7 @@ impl Default for Config {
             scan_ms: 1000,
             level: 2,
             app_levels: Vec::new(),
-            enable_sf_ioctl: false,
+            enable_sf_ioctl: true,
             kernel_profile: "auto".to_string(),
             fas_mode: false,
             boost_up_pct: 115,
@@ -123,9 +123,10 @@ pub fn profile_of(kernel: &str, configured: &str) -> String {
     }
 }
 
-/// 只有 6.18 的 ifas 模块带 SF 通道（0x4040672d）。
-pub fn sf_allowed(profile: &str) -> bool {
-    profile == "6.18"
+/// SF 通道不再按内核版本门控（4.0.04）：所有内核都尝试发送。
+/// 旧内核的 ifas 没有 0x4040672d，调用返回 -1，由 main.rs 的失败降级处理。
+pub fn sf_allowed(_profile: &str) -> bool {
+    true
 }
 
 /// 解析配置文本，并做值域校验（非法值回退默认，避免 "abc" 静默变 0）。
@@ -243,7 +244,7 @@ mod tests {
     fn defaults_are_safe() {
         let c = Config::default();
         assert_eq!(c.temp_limit, 60);
-        assert!(!c.enable_sf_ioctl);
+        assert!(c.enable_sf_ioctl, "4.0.04 起 SF 默认开启");
         assert_eq!(c.kernel_profile, "auto");
         assert_eq!(c.level, 2);
     }
@@ -297,7 +298,7 @@ mod tests {
     fn profile_resolution() {
         assert_eq!(profile_of("6.18", "auto"), "6.18");
         assert_eq!(profile_of("6.12", "6.6"), "6.6");
-        assert!(!sf_allowed("6.12"));
+        assert!(sf_allowed("6.12"), "4.0.04 起不再按内核版本门控");
         assert!(sf_allowed("6.18"));
     }
 
