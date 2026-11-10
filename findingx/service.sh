@@ -45,7 +45,7 @@ log "=== service start ==="
 # 放进指定 cpuset 组。运行时生效，不需重启；改 sf.conf 后重启服务应用。
 # 放在 ENABLED 检查之前：ENABLED=0（仅 SF 引擎）时同样生效。
 SF_BOOST_CPUSET=$(grep -m1 '^SF_BOOST_CPUSET=' "$DATA/sf.conf" 2>/dev/null | cut -d= -f2-)
-[ -z "$SF_BOOST_CPUSET" ] && SF_BOOST_CPUSET=0
+[ -z "$SF_BOOST_CPUSET" ] && SF_BOOST_CPUSET=1
 if [ "$SF_BOOST_CPUSET" = "1" ]; then
     GROUP=$(grep -m1 '^SF_CPUSET_GROUP=' "$DATA/sf.conf" 2>/dev/null | cut -d= -f2-)
     [ -z "$GROUP" ] && GROUP=top-app

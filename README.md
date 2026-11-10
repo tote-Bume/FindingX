@@ -70,6 +70,7 @@ powershell -File build\build.ps1 -Version 2.2.21 -Code 10076
 | `SIDELOAD` | 1 = 开机尝试 insmod 放在 `bin/ifas.ko` 的模块（默认 0） |
 
 `sf.conf` 的 `debug.sf.*` 属性在 `post-fs-data` 阶段写入，改完需重启生效。
+4.1.06 起默认「除图层缓存外全部开启」：`SF_LAYER_CACHING` 会让部分机器的屏幕闪一下，唯一保持 `0`。
 
 ## 已知限制
 

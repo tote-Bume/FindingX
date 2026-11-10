@@ -195,15 +195,19 @@ fixed_target_fps 等）均为整数计数，不受影响。
 
 ### 11.3 SF-Smooth 1.0.0 与 findingx sf.conf 差异
 
+4.1.06 起默认值改为「除图层缓存外全部开启」：真机上 `SF_LAYER_CACHING=1`
+会让复用的旧图层与当前内容不一致，表现为屏幕闪一下，因此唯一保持关闭。
+
 | 键 | SF-Smooth 1.0.0 默认 | findingx 默认 | 说明 |
 |---|---|---|---|
-| `SF_PREDICTIVE_BACKPRESSURE` | 1 | 0 | 桌面滑动低负载动画易误判丢帧（4.2.14 真机反馈） |
-| `SF_LAYER_CACHING` | 1 | 0 | 保守化 |
-| `SF_FRAME_RATE_OVERRIDE` | 1 | 0 | 系统动画频繁切 60/120/144（4.2.14） |
-| `SF_FRAME_RATE_MULTIPLE_THRESHOLD` | 0.9 | 0 | 随 OVERRIDE 关闭 |
-| `SF_LATCH_UNSIGNALED` | 0 | 0 | 一致 |
-| `SF_BOOST_CPUSET` | 1 | **缺失** | 本次补全（Finding XS 4.0.03） |
-| `SF_CPUSET_GROUP` | top-app | **缺失** | 本次补全 |
+| `SF_PREDICTIVE_BACKPRESSURE` | 1 | 1 | 4.1.06 起开启；桌面滑动发涩时设 0 |
+| `SF_LAYER_CACHING` | 1 | **0** | 开启会闪屏，保持关闭 |
+| `SF_FRAME_RATE_OVERRIDE` | 1 | 1 | 4.1.06 起开启；进桌面卡顿时设 0 |
+| `SF_FRAME_RATE_MULTIPLE_THRESHOLD` | 0.9 | 0.9 | 随 OVERRIDE 开启 |
+| `SF_IDLE_TIMER_MS` | 0 | 0 | 非开关；开启会在静止界面降帧 |
+| `SF_LATCH_UNSIGNALED` | 0 | 1 | 4.1.06 起开启；撕裂时设 0 |
+| `SF_BOOST_CPUSET` | 1 | 1 | 4.0.03 起补全 |
+| `SF_CPUSET_GROUP` | top-app | top-app | 4.0.03 起补全 |
 
 差异是有意的"低风险优先"用户决策，非残留缺陷；唯一功能缺口是 cpuset 调度，
 已在 4.0.03 补全（sf.conf + service.sh，运行时生效）。

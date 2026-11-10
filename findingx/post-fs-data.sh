@@ -57,11 +57,11 @@ fi
 [ "$(cfg_get SF_GL_BACKPRESSURE 1)" = "1" ] && setprop2 debug.sf.enable_gl_backpressure 1
 [ "$(cfg_get SF_PREDICTIVE_BACKPRESSURE 1)" = "1" ] && setprop2 debug.sf.enable_predictive_backpressure 1
 
-# ---------- 图层缓存（默认开） ----------
-[ "$(cfg_get SF_LAYER_CACHING 1)" = "1" ] && setprop2 debug.sf.enable_layer_caching 1
+# ---------- 图层缓存（默认关：部分设备会闪屏） ----------
+[ "$(cfg_get SF_LAYER_CACHING 0)" = "1" ] && setprop2 debug.sf.enable_layer_caching 1
 
-# ---------- 帧率策略（默认关，风险中） ----------
-if [ "$(cfg_get SF_FRAME_RATE_OVERRIDE 0)" = "1" ]; then
+# ---------- 帧率策略（默认开，风险中） ----------
+if [ "$(cfg_get SF_FRAME_RATE_OVERRIDE 1)" = "1" ]; then
     setprop2 debug.sf.enable_frame_rate_override 1
     THRESH=$(cfg_get SF_FRAME_RATE_MULTIPLE_THRESHOLD "")
     [ -n "$THRESH" ] && [ "$THRESH" != "0" ] && setprop2 debug.sf.frame_rate_multiple_threshold "$THRESH"
@@ -70,8 +70,8 @@ fi
 IDLE=$(cfg_get SF_IDLE_TIMER_MS 0)
 [ -n "$IDLE" ] && [ "$IDLE" != "0" ] && setprop2 debug.sf.set_idle_timer_ms "$IDLE"
 
-# ---------- 高风险项（默认关） ----------
-if [ "$(cfg_get SF_LATCH_UNSIGNALED 0)" = "1" ]; then
+# ---------- 高风险项（默认开） ----------
+if [ "$(cfg_get SF_LATCH_UNSIGNALED 1)" = "1" ]; then
     log "警告：启用 latch_unsignaled（可能出现画面撕裂）"
     setprop2 debug.sf.latch_unsignaled 1
 fi
