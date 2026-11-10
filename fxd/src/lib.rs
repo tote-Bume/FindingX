@@ -8,6 +8,7 @@ pub mod guard;
 pub mod sampler;
 pub mod sf_compat;
 pub mod eas;
+pub mod affinity;
 pub mod decide;
 pub mod logging;
 pub mod frame_loop;

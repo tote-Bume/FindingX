@@ -28,6 +28,7 @@ pub struct Config {
     pub eas_sync: bool,      // IFAS + EAS 联动（engage 提升 uclamp/schedtune）
     pub gfrc_enable: bool,   // GfRC 插帧/超分总开关（厂商属性，默认关）
     pub gfrc_interp_rate: u32, // 插帧倍率；0 = 不写（沿用系统设置）
+    pub affinity_mode: u8,   // 软亲和增强：0=关 1=提升关键线程 uclamp.min
     pub kernel_profile: String,
     pub fas_mode: bool,        // FAS：帧时间直控（放弃 IFAS 决策）
     pub boost_up_pct: i32,     // 短窗升档阈值（目标 ×115）
@@ -64,6 +65,7 @@ impl Default for Config {
             eas_sync: true,
             gfrc_enable: false,
             gfrc_interp_rate: 0,
+            affinity_mode: 0,
             kernel_profile: "auto".to_string(),
             fas_mode: false,
             boost_up_pct: 115,
@@ -183,6 +185,7 @@ pub fn parse_config(text: &str) -> Config {
             "EAS_SYNC" => c.eas_sync = parse_bool(v),
             "GFRC_ENABLE" => c.gfrc_enable = parse_bool(v),
             "GFRC_INTERP_RATE" => c.gfrc_interp_rate = v.parse::<u32>().unwrap_or(0).clamp(0, 8),
+            "AFFINITY_MODE" => c.affinity_mode = v.parse::<u8>().unwrap_or(0).clamp(0, 1),
             "FAS_MODE" => c.fas_mode = parse_bool(v),
             "FAS_BOOST_UP" => c.boost_up_pct = v.parse::<i32>().unwrap_or(115).clamp(100, 200),
             "FAS_BOOST_DOWN" => c.boost_down_pct = v.parse::<i32>().unwrap_or(90).clamp(50, 100),

@@ -273,3 +273,19 @@ top-app 的 uclamp / schedtune 下限，release 还原，让二者同向发力�
 
 已知副作用：开启插帧会改变 `dumpsys SurfaceFlinger --latency` 的呈现间隔，
 FAS / sf_compat 的帧时间采样可能把「显示帧率」当成「渲染帧率」，需要重新标定。
+
+## 15. 软亲和增强（4.1.05）
+
+不使用 `sched_setaffinity` 硬绑核：它会绕过 EAS 的能效选核、与 cube 的
+`/dev/cpuset/{top-app,foreground}` 策略冲突，且大小核编号不可移植。
+
+`AFFINITY_MODE=1` 时，engage 后枚举 `/proc/<pid>/task/*/comm`，对：
+
+- 主线程（`tid == pid`）
+- `RenderThread` / `UnityMain` / `hwuiTask0`
+
+通过 `sched_setattr(2)` 的 `SCHED_FLAG_UTIL_CLAMP_MIN` 设置 `uclamp.min=1024`
+（保留原 policy/nice/priority），release 时按 `sched_getattr` 读到的原值还原。
+
+限制：旧内核无 UTIL_CLAMP 支持时 `sched_getattr` 失败，自动跳过（只记日志）；
+只在 engage 时提升当时已存在的线程，engage 期间新建的线程不会被覆盖。

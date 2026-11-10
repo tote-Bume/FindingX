@@ -21,6 +21,7 @@ use std::time::{Duration, Instant};
 use fxd::rules::{app_level, parse_config, profile_of, Config};
 use fxd::sampler;
 use fxd::eas::EasSync;
+use fxd::affinity::SoftAffinity;
 use fxd::decide;
 use fxd::frame_loop;
 use fxd::logging::{logf, LOG_PATH};
@@ -569,6 +570,7 @@ fn cmd_run() -> i32 {
 
     // EAS 联动：engage 时提升 top-app uclamp/schedtune，release 还原
     let eas = EasSync::probe();
+    let mut soft_aff = SoftAffinity::new();
     if eas.probed {
         logf(&format!("eas: 联动节点 {}", eas.describe()));
         if eas.residue_fixed > 0 {
@@ -715,6 +717,9 @@ fn cmd_run() -> i32 {
                     if cfg.eas_sync {
                         eas.restore();
                     }
+                    if cfg.affinity_mode != 0 {
+                        soft_aff.restore();
+                    }
                 }
                 tid = found;
                 cur_pkg = found_pkg;
@@ -728,6 +733,9 @@ fn cmd_run() -> i32 {
                     logf("release: 目标进程退出");
                     if cfg.eas_sync {
                         eas.restore();
+                    }
+                    if cfg.affinity_mode != 0 {
+                        soft_aff.restore();
                     }
                 }
                 tid = 1;
@@ -786,6 +794,9 @@ fn cmd_run() -> i32 {
                 if cfg.eas_sync {
                     eas.restore();
                 }
+                if cfg.affinity_mode != 0 {
+                    soft_aff.restore();
+                }
                 if !cfg.target_apps.is_empty() && tid == 1 {
                     logf("release: 目标应用不在前台");
                 } else {
@@ -812,6 +823,9 @@ fn cmd_run() -> i32 {
                     if n > 0 {
                         logf(&format!("eas: 提升 top-app 调度下限（{} 个节点）", n));
                     }
+                }
+                if cfg.affinity_mode != 0 {
+                    soft_aff.boost(tid);
                 }
             } else {
                 logf("engage: connect 失败（dev 不可用？）");
@@ -915,6 +929,9 @@ fn cmd_run() -> i32 {
     }
     if cfg.eas_sync {
         eas.restore();
+    }
+    if cfg.affinity_mode != 0 {
+        soft_aff.restore();
     }
     drop(dev);
     params::restore_all();
