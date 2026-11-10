@@ -8,4 +8,5 @@ pub mod guard;
 pub mod sampler;
 pub mod sf_compat;
 pub mod eas;
+pub mod decide;
 pub mod writer;

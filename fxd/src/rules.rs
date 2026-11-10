@@ -6,6 +6,7 @@
 #[derive(Clone, Debug, PartialEq)]
 pub struct Config {
     pub enabled: bool,
+    pub sideload: bool,      // 侧载 ifas.ko（service.sh 实际执行，此处仅镜像供 status 展示）
     pub target_fps: u32,
     pub sample_ms: u64,
     pub busy_high: i32,
@@ -39,6 +40,7 @@ impl Default for Config {
     fn default() -> Self {
         Config {
             enabled: true,
+            sideload: false,
             target_fps: 60,
             sample_ms: 16,
             busy_high: 25,
@@ -122,6 +124,7 @@ pub fn parse_config(text: &str) -> Config {
         let v = v.trim();
         match k.trim() {
             "ENABLED" => c.enabled = parse_bool(v),
+            "SIDELOAD" => c.sideload = parse_bool(v),
             "TARGET_FPS" => {
                 // 0 = 自动检测刷新率；其余限 30..=240
                 c.target_fps = match v.parse::<u32>() {
@@ -156,7 +159,7 @@ pub fn parse_config(text: &str) -> Config {
             "IDENT" => c.ident = parse_u64(v).unwrap_or(d.ident),
             "TARGET_APPS" => {
                 c.target_apps = v
-                    .split(|ch| ch == ' ' || ch == ',')
+                    .split([' ', ','])
                     .map(|s| s.trim().to_string())
                     .filter(|s| !s.is_empty())
                     .collect();
@@ -190,7 +193,7 @@ pub fn parse_config(text: &str) -> Config {
             "LEVEL" => c.level = v.parse::<u8>().unwrap_or(d.level).clamp(1, 4),
             "APP_PROFILES" => {
                 c.app_levels = v
-                    .split(|ch| ch == ' ' || ch == ',')
+                    .split([' ', ','])
                     .filter_map(|item| {
                         let (pkg, lv) = item.split_once(':')?;
                         let pkg = pkg.trim();
@@ -214,6 +217,7 @@ mod tests {
     #[test]
     fn defaults_are_safe() {
         let c = Config::default();
+        assert!(!c.sideload);
         assert_eq!(c.kernel_profile, "auto");
         assert_eq!(c.level, 2);
     }

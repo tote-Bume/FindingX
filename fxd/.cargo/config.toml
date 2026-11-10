@@ -1,2 +1,5 @@
 [target.aarch64-linux-android]
-linker = "D:/Android/ndk/29.0.14206865/toolchains/llvm/prebuilt/windows-x86_64/bin/aarch64-linux-android26-clang.cmd"
+# NDK linker（4.1.02 起可移植）：依赖 PATH 或环境变量
+#   CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER
+# build/build.ps1 会自动探测 NDK 并设置两者；直接 cargo build 时请自行设置。
+linker = "aarch64-linux-android26-clang"

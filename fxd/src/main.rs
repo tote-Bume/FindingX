@@ -24,6 +24,7 @@ use fxd::engine;
 use fxd::sampler;
 use fxd::sf_compat;
 use fxd::eas::EasSync;
+use fxd::decide;
 use fxd::guard::Guard;
 use fxd::writer::CpuWriter;
 use std::path::Path;
@@ -348,7 +349,7 @@ impl GpuBusy {
         self.prev_busy = busy;
         self.prev_total = total;
         self.ref_ms = t;
-        self.last_pct = self.smooth_pct(pct.clamp(0, 100) as i32);
+        self.last_pct = self.smooth_pct(pct.clamp(0, 100));
         self.last_pct
     }
 }
@@ -528,7 +529,7 @@ impl HalTemp {
 fn field_of<'a>(line: &'a str, key: &str) -> Option<&'a str> {
     let i = line.find(key)? + key.len();
     let rest = &line[i..];
-    let end = rest.find(|c: char| c == ',' || c == '}').unwrap_or(rest.len());
+    let end = rest.find([',', '}']).unwrap_or(rest.len());
     Some(rest[..end].trim())
 }
 
@@ -720,7 +721,7 @@ impl Thermal {
             }
             cand.push((score, temp_path, ty));
         }
-        cand.sort_by(|a, b| b.0.cmp(&a.0));
+        cand.sort_by_key(|x| std::cmp::Reverse(x.0));
         // 不再只保留最高分组：CPU 温度取所有 CPU/SoC 类 zone 的最大值
         // （vtools 的做法）。GPU 仅作兜底，见 read()。
         let mut names: Vec<String> = Vec::new();
@@ -1012,9 +1013,6 @@ struct Stats {
     release_cnt: u64,
 }
 
-#[allow(unused_assignments)]
-// ---------------- FAS 模式：帧时间直控 ----------------
-
 /// 应用档位并同步 guard 目标（run_fas / run_sf_compat 共用）。
 fn apply_and_sync(w: &mut CpuWriter, guard: &Guard, lv: usize) {
     let _ = w.apply(lv);
@@ -1077,11 +1075,9 @@ fn run_fas(cfg: &Config) -> i32 {
             .map(|s| s.trim().to_string())
             .unwrap_or_default()
             != "0"
-        {
-            if fs::write(&p, "0").is_ok() {
+            && fs::write(&p, "0").is_ok() {
                 logf("fas: IFAS 策略停摆（ifas_enable=0），cpufreq 由 FAS 接管");
             }
-        }
     }
 
     let mut w = CpuWriter::discover();
@@ -1111,7 +1107,7 @@ fn run_fas(cfg: &Config) -> i32 {
     let mut due = Instant::now();
     let mut state_due = Instant::now();
     let mut tel_due = Instant::now();
-    let mut last_ft: Option<u32> = None;
+    let mut last_ft: Option<u32>;
     logf(&format!(
         "fas: 启动（fps={} boost={}/{} 窗={}/{}ms 冷却={}/{}ms）",
         cfg.target_fps,
@@ -1137,7 +1133,7 @@ fn run_fas(cfg: &Config) -> i32 {
         // 前台门控
         let fg = sampler::foreground_pkg();
         let active = cfg.target_apps.is_empty()
-            || fg.as_deref().map_or(false, |p| {
+            || fg.as_deref().is_some_and(|p| {
                 cfg.target_apps.iter().any(|t| p == t || p.starts_with(t))
             });
         let (last_stamp, intervals) = sampler::sample();
@@ -1264,7 +1260,7 @@ fn run_sf_compat(cfg: &Config) -> i32 {
 
         let fg = sampler::foreground_pkg();
         let active = cfg.target_apps.is_empty()
-            || fg.as_deref().map_or(false, |p| {
+            || fg.as_deref().is_some_and(|p| {
                 cfg.target_apps.iter().any(|t| p == t || p.starts_with(t))
             });
         let (_stamp, intervals) = sampler::sample();
@@ -1439,7 +1435,7 @@ fn cmd_run() -> i32 {
     let mut busy: i32 = -1;
     let mut bg: i32 = -1;
     let mut bc: i32 = -1;
-    let mut temp_c: i32 = -1;
+    let mut temp_c: i32;
     let mut sample_due = Instant::now();
     // 目标进程是否在前台（全局模式 / 未配置 TARGET_APPS 时恒真）
     let mut fg_active = cfg.target_apps.is_empty();
@@ -1470,11 +1466,10 @@ fn cmd_run() -> i32 {
     // disengage：gpu_end + cpu 收尾，然后 connect(api=0) → 内核 do_maxfreq_release
     let disengage = |fd: i32, tid: u32, gpu_events: bool| -> bool {
         let mut ok = true;
-        if gpu_events {
-            if !ioctl_pkg(fd, CMD_GPU, tid, 0, ident) {
+        if gpu_events
+            && !ioctl_pkg(fd, CMD_GPU, tid, 0, ident) {
                 ok = false;
             }
-        }
         if !ioctl_pkg(fd, CMD_CPU, tid, 0, ident) {
             ok = false;
         }
@@ -1515,11 +1510,10 @@ fn cmd_run() -> i32 {
             // ifas_enable 守护：内核 25 项防泄漏或其它模块可能把它重置为 0；
             // 一旦为 0，整个 IFAS 策略停摆（投递的事件全部无效）。
             let cur = fs::read_to_string(param_path("ifas_enable")).unwrap_or_default();
-            if cur.trim() != "1" {
-                if write_str(&param_path("ifas_enable"), "1") {
+            if cur.trim() != "1"
+                && write_str(&param_path("ifas_enable"), "1") {
                     logf(&format!("params: ifas_enable 被重置为 [{}]，已重新置 1", cur.trim()));
                 }
-            }
         }
 
         // 目标扫描
@@ -1543,7 +1537,7 @@ fn cmd_run() -> i32 {
             };
             let is_fg = cfg.target_apps.is_empty()
                 || (found > 0
-                    && fg.as_deref().map_or(false, |f| {
+                    && fg.as_deref().is_some_and(|f| {
                         f == found_pkg.as_str() || f.starts_with(&format!("{}.", found_pkg))
                     }));
             if found > 0 && !is_fg && fg_active {
@@ -1620,8 +1614,15 @@ fn cmd_run() -> i32 {
 
         // 状态转移
         if engaged {
-            let should_release = (busy <= eff_low && low_cnt >= eff_confirm)
-                || (cfg.target_apps.is_empty() == false && (tid == 1 || !fg_active));
+            let should_release = decide::should_release(
+                cfg.target_apps.is_empty(),
+                tid,
+                fg_active,
+                busy,
+                eff_low,
+                low_cnt,
+                eff_confirm,
+            );
             if should_release && fd >= 0 {
                 disengage(fd, tid, cfg.enable_gpu_events);
                 engaged = false;
@@ -1636,14 +1637,16 @@ fn cmd_run() -> i32 {
                     logf(&format!("release: busy={}% 连续{}拍", busy, low_cnt));
                 }
             }
-        } else if
-            // 目标应用不在前台（tid=1）时不做全局投递：否则会 engage 后
-            // 立刻被 should_release 的“非目标前台”条件释放，形成空转
-            (cfg.target_apps.is_empty() || (tid != 1 && fg_active))
-            && busy >= eff_high
-            && fd >= 0
-            && last_release
-                .map_or(true, |t| t.elapsed() >= Duration::from_millis(eff_cooldown))
+        } else if fd >= 0
+            && decide::should_engage(
+                cfg.target_apps.is_empty(),
+                tid,
+                fg_active,
+                busy,
+                eff_high,
+                last_release
+                    .is_none_or(|t| t.elapsed() >= Duration::from_millis(eff_cooldown)),
+            )
         {
             if engage(fd, tid) {
                 engaged = true;
@@ -1782,6 +1785,8 @@ fn cmd_status() -> i32 {
         .unwrap_or(false);
     println!("fxd v{}", env!("CARGO_PKG_VERSION"));
     println!("running: {}", running);
+    let conf = load_config(&format!("{}/findingx.conf", DATA_DIR));
+    println!("sideload: {}", conf.sideload);
     let ie = fs::read_to_string(param_path("ifas_enable")).unwrap_or_else(|_| "?".into());
     let egp = fs::read_to_string(param_path("enable_gpu_policy")).unwrap_or_else(|_| "?".into());
     println!("ifas_enable: {}", ie.trim());

@@ -121,7 +121,7 @@ fn run(targets: TargetSet, stop: Arc<AtomicBool>) {
                 let mx = read_khz(&t.dir.join("scaling_max_freq"));
                 let mn = read_khz(&t.dir.join("scaling_min_freq"));
                 // 只守 max：min 交给 governor，避免锁死导致无法降频
-                let max_bad = mx.map_or(false, |v| v != t.max);
+                let max_bad = mx.is_some_and(|v| v != t.max);
                 if !max_bad {
                     continue;
                 }
