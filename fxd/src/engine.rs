@@ -2,7 +2,9 @@
 
 use std::collections::VecDeque;
 
-/// 六档百分比表：(cpuMin%, cpuMax%, gpuMax%, schedBoost)
+/// FAS / sf_compat 的 0-5 百分比档位（内部自动升降，不受配置 LEVEL 控制）。
+/// 与 IFAS 的 `IFAS_LEVEL_PARAMS`（LEVEL 1-4 负载阈值）是两套体系。
+/// 列：(cpuMin%, cpuMax%, gpuMax%, schedBoost)
 pub const LEVELS: [(i32, i32, i32, i32); 6] = [
     (30, 55, 40, 0),
     (40, 70, 55, 200),

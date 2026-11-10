@@ -958,9 +958,13 @@ fn params_restore_all() {
 
 // ---------------- 目标进程 ----------------
 
-/// 四个性能档位：(BUSY_HIGH, BUSY_LOW, RELEASE_CONFIRM, COOLDOWN_MS)
+/// IFAS 模式的性能档位（对应配置 LEVEL 1-4）：
+/// (BUSY_HIGH, BUSY_LOW, RELEASE_CONFIRM, COOLDOWN_MS)
 /// 1 性能优先 / 2 均衡 / 3 轻度节能 / 4 明显节能
-const LEVEL_PARAMS: [(i32, i32, u32, u64); 4] = [
+///
+/// 注意：这是 IFAS 的负载阈值档位，与 `engine::LEVELS`（FAS / sf_compat 的
+/// 0-5 百分比档位）是两套体系，配置 LEVEL 只影响 IFAS 模式。
+const IFAS_LEVEL_PARAMS: [(i32, i32, u32, u64); 4] = [
     (20, 10, 8, 600),
     (25, 10, 6, 600),
     (32, 12, 4, 800),
@@ -1416,6 +1420,12 @@ fn cmd_run() -> i32 {
     let eas = EasSync::probe();
     if eas.probed {
         logf(&format!("eas: 联动节点 {}", eas.describe()));
+        if eas.residue_fixed > 0 {
+            logf(&format!(
+                "eas: 修正上次残留 {} 个节点（原值基线 0）",
+                eas.residue_fixed
+            ));
+        }
     } else {
         logf("eas: 未发现 uclamp/schedtune 节点，联动跳过");
     }
@@ -1427,7 +1437,12 @@ fn cmd_run() -> i32 {
     let mut low_cnt: u32 = 0;
     let mut last_release: Option<Instant> = None;
     let mut busy: i32 = -1;
+    let mut bg: i32 = -1;
+    let mut bc: i32 = -1;
     let mut temp_c: i32 = -1;
+    let mut sample_due = Instant::now();
+    // 目标进程是否在前台（全局模式 / 未配置 TARGET_APPS 时恒真）
+    let mut fg_active = cfg.target_apps.is_empty();
     let mut stats = Stats { frames: 0, events: 0, engage_cnt: 0, release_cnt: 0 };
     let mut cfg_reload_due = Instant::now();
     let mut state_due = Instant::now();
@@ -1520,6 +1535,28 @@ fn cmd_run() -> i32 {
                     break;
                 }
             }
+            // 前台校验（4.1.01）：进程存在但切到后台时不投递
+            let fg = if found > 0 {
+                sampler::foreground_pkg()
+            } else {
+                None
+            };
+            let is_fg = cfg.target_apps.is_empty()
+                || (found > 0
+                    && fg.as_deref().map_or(false, |f| {
+                        f == found_pkg.as_str() || f.starts_with(&format!("{}.", found_pkg))
+                    }));
+            if found > 0 && !is_fg && fg_active {
+                logf(&format!(
+                    "target: {} 不在前台（前台 {}），暂停投递",
+                    found_pkg,
+                    fg.clone().unwrap_or_else(|| "?".into())
+                ));
+            } else if found > 0 && is_fg && !fg_active {
+                logf(&format!("target: {} 回到前台", found_pkg));
+            }
+            fg_active = is_fg;
+
             if found > 0 && found != tid {
                 if engaged && fd >= 0 {
                     // 换目标：先完整释放旧 buffer（旧 tid）
@@ -1549,27 +1586,30 @@ fn cmd_run() -> i32 {
             }
         }
 
-        // 采样
-        let bg = gpu.read();
-        let bc = pcpu.read(tid);
-        if bg < 0 && bc < 0 {
-            sleep(Duration::from_millis(200));
-            continue;
+        // 采样（按 SAMPLE_MS 节流；4.1.01 起配置真正生效）
+        if Instant::now() >= sample_due {
+            sample_due = Instant::now() + Duration::from_millis(cfg.sample_ms.max(1));
+            bg = gpu.read();
+            bc = pcpu.read(tid);
+            if bg < 0 && bc < 0 {
+                sleep(Duration::from_millis(200));
+                continue;
+            }
+            busy = if bg < 0 {
+                bc
+            } else if bc < 0 {
+                bg
+            } else {
+                bg.max(bc)
+            };
         }
-        busy = if bg < 0 {
-            bc
-        } else if bc < 0 {
-            bg
-        } else {
-            bg.max(bc)
-        };
 
         // 温度
         temp_c = thermal.read();
 
         // 性能档位：当前目标应用优先，否则用全局档位
         let (eff_high, eff_low, eff_confirm, eff_cooldown) =
-            LEVEL_PARAMS[(app_level(&cfg, &cur_pkg) - 1) as usize];
+            IFAS_LEVEL_PARAMS[(app_level(&cfg, &cur_pkg) - 1) as usize];
 
         // 释放确认计数
         if busy <= eff_low {
@@ -1581,7 +1621,7 @@ fn cmd_run() -> i32 {
         // 状态转移
         if engaged {
             let should_release = (busy <= eff_low && low_cnt >= eff_confirm)
-                || (cfg.target_apps.is_empty() == false && tid == 1);
+                || (cfg.target_apps.is_empty() == false && (tid == 1 || !fg_active));
             if should_release && fd >= 0 {
                 disengage(fd, tid, cfg.enable_gpu_events);
                 engaged = false;
@@ -1599,7 +1639,7 @@ fn cmd_run() -> i32 {
         } else if
             // 目标应用不在前台（tid=1）时不做全局投递：否则会 engage 后
             // 立刻被 should_release 的“非目标前台”条件释放，形成空转
-            (cfg.target_apps.is_empty() || tid != 1)
+            (cfg.target_apps.is_empty() || (tid != 1 && fg_active))
             && busy >= eff_high
             && fd >= 0
             && last_release

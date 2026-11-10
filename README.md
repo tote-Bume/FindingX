@@ -60,7 +60,7 @@ powershell -File build\build.ps1 -Version 2.2.21 -Code 10076
 | `TARGET_FPS` | 帧事件节奏基准；0 = 自动读刷新率 |
 | `SAMPLE_MS` | 采样周期 |
 | `BUSY_HIGH` / `BUSY_LOW` | 整机 CPU 占用门控（与 PerfDog 同口径） |
-| `LEVEL` / `APP_PROFILES` | 性能档位（1 性能优先 … 4 明显节能）与按应用覆盖 |
+| `LEVEL` / `APP_PROFILES` | IFAS 性能档位（1 性能优先 … 4 明显节能）与按应用覆盖；FAS/sf_compat 档位自动 |
 | `EAS_SYNC` | 1 = IFAS+EAS 联动（engage 提升 top-app uclamp/schedtune，默认开） |
 | （无） | SF 通道 4.1.00 起全内核强开，无开关 |
 | `KERNEL_PROFILE` | auto / 6.6 / 6.12 / 6.18（刷入时写入） |
