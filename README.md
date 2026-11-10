@@ -6,7 +6,7 @@
 
 ```
 findingx/        Magisk / KernelSU 模块本体（打包进 zip 的部分）
-  bin/fxd        Rust 守护进程（aarch64，静态链接 ABI 层）
+  bin/fxd        Rust 守护进程（aarch64；由 build.ps1 构建生成，不入库）
   bin/fx.sh      CLI：status / start / stop / log / param / recover
   bin/watchdog.sh  软重启后自动拉起 fxd（每 15s）
   config/        findingx.conf（主配置）、sf.conf（SF 属性开关）

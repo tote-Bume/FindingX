@@ -1,4 +1,4 @@
-# Finding XS 一键检查（4.1.02）
+﻿# Finding XS 一键检查（4.1.02）
 # 用法：powershell -ExecutionPolicy Bypass -File build\check.ps1
 #
 # 覆盖：cargo test --lib、cargo clippy（-D warnings）、shell/配置静态检查、
@@ -55,10 +55,14 @@ Write-Host "==> shell/config checks" -ForegroundColor Cyan
 python build\check_sh.py
 if ($LASTEXITCODE -ne 0) { throw "shell/config checks failed" }
 
-Write-Host "==> pack guards" -ForegroundColor Cyan
-$tmpZip = Join-Path $env:TEMP "fx-check.zip"
-python build\pack.py --version 0.0.0 --code 0 --out $tmpZip | Out-Host
-if ($LASTEXITCODE -ne 0) { throw "pack guard failed" }
-Remove-Item $tmpZip -ErrorAction SilentlyContinue
+if (-not (Test-Path findingx\bin\fxd)) {
+    Write-Host "! findingx/bin/fxd 不存在（未构建），跳过打包守卫" -ForegroundColor Yellow
+} else {
+    Write-Host "==> pack guards" -ForegroundColor Cyan
+    $tmpZip = Join-Path $env:TEMP "fx-check.zip"
+    python build\pack.py --version 0.0.0 --code 0 --out $tmpZip | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw "pack guard failed" }
+    Remove-Item $tmpZip -ErrorAction SilentlyContinue
+}
 
 Write-Host "==> all checks passed" -ForegroundColor Green
