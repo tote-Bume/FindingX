@@ -12,32 +12,26 @@
 // cpu_loading 门控（get_cpu_idle_time 真实测量）+ jank 逻辑自行决定。
 
 use std::fs;
-use std::io::Write;
 use std::os::unix::io::AsRawFd;
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 use fxd::rules::{app_level, parse_config, profile_of, Config};
-use fxd::engine;
 use fxd::sampler;
-use fxd::sf_compat;
 use fxd::eas::EasSync;
 use fxd::decide;
-use fxd::guard::Guard;
-use fxd::writer::CpuWriter;
-use std::path::Path;
+use fxd::frame_loop;
+use fxd::logging::{logf, LOG_PATH};
+use fxd::params;
+use fxd::thermal::{read_hal_soc_temp, HalTemp, Thermal};
+use fxd::sysfs::{detect_kernel, now_ms, param_path, write_state, write_str, DATA_DIR, STATE_PATH};
 
 // ---------------- 常量 ----------------
 
 const DEV_PATH: &str = "/proc/perfmgr/perf_ioctl";
-const PARAM_DIR: &str = "/sys/module/ifas/parameters";
-const DATA_DIR: &str = "/data/adb/findingx";
-const LOG_PATH: &str = "/data/adb/findingx/log/fxd.log";
-const STATE_PATH: &str = "/data/adb/findingx/state.json";
 const PID_PATH: &str = "/data/adb/findingx/fxd.pid";
-const PARAMS_BAK: &str = "/data/adb/findingx/backup/params.bak";
 
 const CMD_CPU: u64 = 0x40286701;
 const CMD_GPU: u64 = 0x4028671e;
@@ -153,19 +147,6 @@ fn ioctl_sf(fd: i32, pid: u32, ttd_ns: u32) -> bool {
 
 /// 读内核版本（major.minor，如 "6.18"）。读不到返回空串。
 /// 用于决定 SF 通道是否可用：只有 6.18 的 ifas 模块带 0x4040672d。
-fn detect_kernel() -> String {
-    let rel = fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default();
-    let rel = rel.trim();
-    let mut it = rel.split('.');
-    let major = it.next().unwrap_or("");
-    let minor = it.next().unwrap_or("");
-    if major.is_empty() || minor.is_empty() {
-        String::new()
-    } else {
-        format!("{}.{}", major, minor)
-    }
-}
-
 /// 检测屏幕刷新率（TARGET_FPS=0 时用）。失败返回 0。
 fn detect_refresh_rate() -> u32 {
     if let Ok(o) = std::process::Command::new("timeout")
@@ -209,48 +190,6 @@ fn load_config(path: &str) -> Config {
     parse_config(&text)
 }
 
-// ---------------- 日志 ----------------
-// 不再分级：等级开关对使用者没有实际用处（要么看要么不看），
-// 却让人误以为调高等级能得到更多信息。现在一律写入。
-
-fn logf(msg: &str) {
-    // 日志轮转：超过 512KB 时截断保留后半段，避免长期运行把 /data 写满
-    const LOG_MAX_BYTES: u64 = 512 * 1024;
-    if let Ok(md) = fs::metadata(LOG_PATH) {
-        if md.len() > LOG_MAX_BYTES {
-            if let Ok(data) = fs::read(LOG_PATH) {
-                let keep = &data[data.len() / 2..];
-                let _ = fs::write(LOG_PATH, keep);
-            }
-        }
-    }
-    if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(LOG_PATH) {
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
-        // 秒级时间戳（无 libc localtime；模块日志有 date 前缀即可读）
-        let _ = writeln!(f, "[{}:{}] {}", now / 3600 % 24, now / 60 % 60, msg);
-    }
-}
-
-// ---------------- sysfs 小工具 ----------------
-
-fn read_i64(path: &str) -> Option<i64> {
-    fs::read_to_string(path).ok()?.trim().parse::<i64>().ok()
-}
-
-fn write_str(path: &str, val: &str) -> bool {
-    match fs::write(path, val) {
-        Ok(()) => true,
-        Err(_) => false,
-    }
-}
-
-fn param_path(name: &str) -> String {
-    format!("{}/{}", PARAM_DIR, name)
-}
-
 // ---------------- 采样：GPU busy ----------------
 
 struct GpuBusy {
@@ -266,13 +205,6 @@ struct GpuBusy {
 const GPU_DIRECT: &str = "/sys/class/kgsl/kgsl-3d0/gpu_busy_percentage";
 const GPU_BUSY: &str = "/sys/class/kgsl/kgsl-3d0/gpubusy";
 const GPU_DIFF_MIN_MS: u128 = 250;
-
-fn now_ms() -> u128 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis())
-        .unwrap_or(0)
-}
 
 impl GpuBusy {
     fn new() -> Self {
@@ -479,484 +411,6 @@ impl ProcCpu {
     }
 }
 
-// ---------------- thermal HAL（TYPE_SOC） ----------------
-//
-// framework.jar 的 android.os.Temperature 定义了 TYPE_SOC（=7），但
-// HardwarePropertiesManager.DeviceTemperatureType 只有 CPU/GPU/SKIN/BATTERY，
-// 没有 SOC —— 系统 API 拿不到 SoC 温度，它只存在于 thermal HAL。
-// sysfs 的 thermal_zone 名是厂商自定义的，只能猜。
-// 因此这里优先读 `dumpsys thermalservice` 里 HAL 返回的 SoC 项（mType=7），
-// sysfs 作为回退。dumpsys 一次可能几百毫秒，必须放独立线程，
-// 否则会卡住 16ms 的帧投递节奏。
-
-struct HalTemp {
-    val: AtomicI32,
-    ts_ms: AtomicU64,
-    is_soc: AtomicBool,   // true = HAL 的 TYPE_SOC，false = CPU 兜底
-}
-
-impl HalTemp {
-    fn new() -> Self {
-        HalTemp {
-            val: AtomicI32::new(-1),
-            ts_ms: AtomicU64::new(0),
-            is_soc: AtomicBool::new(false),
-        }
-    }
-
-    fn store(&self, v: i32, soc: bool) {
-        if v > 0 && v <= 150 {
-            self.val.store(v, Ordering::Relaxed);
-            self.ts_ms.store(now_ms() as u64, Ordering::Relaxed);
-            self.is_soc.store(soc, Ordering::Relaxed);
-        }
-    }
-
-    fn is_soc(&self) -> bool {
-        self.is_soc.load(Ordering::Relaxed)
-    }
-
-    /// 15 秒内更新过才算可用，避免 dumpsys 偶发失败导致温度源来回切换
-    fn get(&self) -> i32 {
-        let ts = self.ts_ms.load(Ordering::Relaxed) as u128;
-        if ts == 0 || now_ms().wrapping_sub(ts) > 15_000 {
-            return -1;
-        }
-        self.val.load(Ordering::Relaxed)
-    }
-}
-
-fn field_of<'a>(line: &'a str, key: &str) -> Option<&'a str> {
-    let i = line.find(key)? + key.len();
-    let rest = &line[i..];
-    let end = rest.find([',', '}']).unwrap_or(rest.len());
-    Some(rest[..end].trim())
-}
-
-/// 从 `dumpsys thermalservice` 的输出里取 HAL 温度。
-/// 形如：Temperature{mValue=36.2, mType=7, mName=SOC, mStatus=0}
-///
-/// 依据 framework.jar：`android.os.Temperature.TYPE_SOC = 7`，
-/// 但 `HardwarePropertiesManager` 只暴露 CPU/GPU/SKIN/BATTERY —— 很多设备
-/// 的 HAL 根本不报 SOC。所以这里：
-///   1) 有 TYPE_SOC（或名字含 soc）就用它；
-///   2) 没有就取 TYPE_CPU（mType=0）的最大值兜底 —— CPU 与 SoC 同封装，
-///      比 sysfs 里猜 zone 名更接近真实；
-///   3) 返回 (温度, 是否 SOC)。
-///
-/// 用 `timeout 3` 包一层：boot 早期 / 软重启期间 system_server 还没就绪，
-/// dumpsys 会阻塞在 binder 上。没有超时的话，线程会一直挂起，
-/// 而且每 5s 再起一个，进程越堆越多——这是软重启卡死的主要嫌疑。
-fn read_hal_soc_temp() -> (i32, bool) {
-    let out = std::process::Command::new("timeout")
-        .arg("3")
-        .arg("dumpsys")
-        .arg("thermalservice")
-        .output()
-        .or_else(|_| {
-            // 没有 timeout 命令（极少数 ROM）就退回直接调用
-            std::process::Command::new("dumpsys")
-                .arg("thermalservice")
-                .output()
-        });
-    let Ok(out) = out else { return (-1, false) };
-    if !out.status.success() {
-        return (-1, false);
-    }
-    let s = String::from_utf8_lossy(&out.stdout);
-    let mut soc = -1i32;
-    let mut cpu = -1i32;
-    for line in s.lines() {
-        let l = line.trim();
-        if !l.contains("Temperature{") {
-            continue;
-        }
-        let ty = field_of(l, "mType=").and_then(|v| v.parse::<i32>().ok());
-        let low = l.to_ascii_lowercase();
-        let is_soc = ty == Some(7) || low.contains("soc");
-        let is_cpu = ty == Some(0) || low.contains("cpu");
-        if let Some(v) = field_of(l, "mValue=").and_then(|v| v.parse::<f64>().ok()) {
-            if v > 0.0 && v < 150.0 {
-                let iv = v.round() as i32;
-                if is_soc && iv > soc {
-                    soc = iv;
-                }
-                if is_cpu && iv > cpu {
-                    cpu = iv;
-                }
-            }
-        }
-    }
-    if soc > 0 {
-        (soc, true)
-    } else if cpu > 0 {
-        (cpu, false)
-    } else {
-        (-1, false)
-    }
-}
-
-// ---------------- 温度：多 zone 最大值 + 速率限制 ----------------
-
-struct TempZone {
-    path: String,
-    score: i32,   // soc=10, cpu=6, gpu=3（temp_zone_score）
-    val: i32,
-    ns: u128,
-}
-
-struct Thermal {
-    zones: Vec<TempZone>,
-    probed: bool,
-    last_ms: u128,
-    cached: i32,
-    hal: Arc<HalTemp>,
-    src: &'static str,   // "hal" | "sysfs" | "none"，写进 state.json 供 UI 展示
-}
-
-const TEMP_MAX_RISE_CPS: f64 = 4.0;
-const TEMP_MAX_FALL_CPS: f64 = 12.0;
-const TEMP_MAX_ZONES: usize = 8;
-
-fn temp_zone_score(t: &str) -> i32 {
-    let t = t.to_ascii_lowercase();
-    // trip point 是硬件跳变阈值（恒 105℃ 之类），不是实时温度；
-    // llc 是缓存温度，也不是 CPU 负载温度——两者混进来会把读数顶到 100℃+，
-    // 真机上实测 socd=60℃ 被 cpu-hw-trip=105℃ 顶掉，门控因此误触发。
-    if t.contains("trip") || t.contains("llc") {
-        return 0;
-    }
-    // 明确不是 SoC 的传感器（framework/services jar 里这些是独立温度源：
-    // 电池、皮肤、USB、功放、充电、调制解调器、显示）
-    if t.contains("battery")
-        || t.contains("skin")
-        || t.contains("usb")
-        || t.contains("pa_therm")
-        || t.contains("pa-therm")
-        || t.contains("charger")
-        || t.contains("modem")
-        || t.contains("display")
-        || t.contains("vbat")
-        || t.contains("bcl")
-    {
-        return 0;
-    }
-    // 分层：soc 单独一组，其次 cpu 簇，最后 gpu（gpu 是 SoC 的一部分，仅作兜底）
-    if t.contains("soc") {
-        return 10;
-    }
-    if t.contains("cpuss") || t.contains("apc") || t.contains("cpu") {
-        return 6;
-    }
-    if t.contains("gpu") {
-        return 3;
-    }
-    0
-}
-
-fn temp_read_one(path: &str) -> i32 {
-    let Some(mut v) = read_i64(path) else { return -1 };
-    if v <= 0 {
-        return -1;
-    }
-    // 单位不统一，必须按值域判断：
-    //   毫摄氏度（50000 = 50℃）、0.1℃（500 = 50℃）、摄氏度（50 = 50℃）
-    // 旧实现只处理 v>1000 /1000 一种，把 0.1℃ 单位的 500 当成 500℃ 后丢弃，
-    // 表现为部分机型“读不到温度”或只读到大核温度。
-    if v > 150 {
-        let milli = v / 1000;
-        if (1..=150).contains(&milli) {
-            v = milli;
-        } else {
-            let deci = v / 100;
-            if (1..=150).contains(&deci) {
-                v = deci;
-            } else {
-                return -1;
-            }
-        }
-    }
-    // 跳闸阈值 zone（cpu-hw-trip-*、cpu-1-1-1 等）恒为 105℃，名字不一定含 trip，
-    // 只能按值域判断：真实手机 SoC 温度不会长时间高于 100℃，>100 一律丢弃。
-    if v <= 0 || v > 100 {
-        return -1;
-    }
-    v as i32
-}
-
-impl Thermal {
-    fn new(hal: Arc<HalTemp>) -> Self {
-        Thermal {
-            zones: Vec::new(),
-            probed: false,
-            last_ms: 0,
-            cached: -1,
-            hal,
-            src: "none",
-        }
-    }
-
-    fn probe(&mut self) {
-        self.probed = true;
-        self.zones.clear();
-        let Ok(rd) = fs::read_dir("/sys/class/thermal") else { return };
-        let mut cand: Vec<(i32, String, String)> = Vec::new();
-        for e in rd.flatten() {
-            let name = e.file_name().to_string_lossy().to_string();
-            if !name.starts_with("thermal_zone") {
-                continue;
-            }
-            let temp_path = format!("/sys/class/thermal/{}/temp", name);
-            if temp_read_one(&temp_path) < 0 {
-                continue;
-            }
-            let type_path = format!("/sys/class/thermal/{}/type", name);
-            let ty = fs::read_to_string(&type_path)
-                .unwrap_or_default()
-                .trim()
-                .to_string();
-            let score = temp_zone_score(&ty);
-            if score <= 0 {
-                continue;
-            }
-            cand.push((score, temp_path, ty));
-        }
-        cand.sort_by_key(|x| std::cmp::Reverse(x.0));
-        // 不再只保留最高分组：CPU 温度取所有 CPU/SoC 类 zone 的最大值
-        // （vtools 的做法）。GPU 仅作兜底，见 read()。
-        let mut names: Vec<String> = Vec::new();
-        for (score, p, ty) in cand.iter().take(TEMP_MAX_ZONES) {
-            self.zones.push(TempZone { path: p.clone(), score: *score, val: -1, ns: 0 });
-            names.push(ty.clone());
-        }
-        if self.zones.is_empty() {
-            logf("thermal: 未找到可识别的 CPU/SoC thermal zone，温度门控停用");
-        } else {
-            // 打印所有可用 zone（type=读数），真机上可与 vtools 逐项对照
-            let mut all: Vec<String> = Vec::new();
-            for (_, p, ty) in cand.iter() {
-                all.push(format!("{}={}℃", ty, temp_read_one(p)));
-            }
-            logf(&format!("thermal: 钉住 {} 个 zone（{}）；全部：{}",
-                self.zones.len(), names.join(","), all.join(" ")));
-        }
-    }
-
-    fn read(&mut self) -> i32 {
-        let t = now_ms();
-        if self.last_ms > 0 && t.wrapping_sub(self.last_ms) < 300 {
-            return self.cached;
-        }
-        self.last_ms = t;
-
-        // 1) sysfs 优先（与 vtools 一致）。
-        //    vtools 直接读 /sys/class/thermal/thermal_zone*/{type,temp}，
-        //    取所有 CPU 类 zone 的最大值；HAL 的口径在不同 ROM 上不一致，
-        //    它只作最后兜底。
-        if !self.probed || self.zones.is_empty() {
-            self.probe();
-        }
-        if !self.zones.is_empty() {
-            let mut soc_max = -1;
-            let mut cpu_max = -1;
-            let mut gpu_max = -1;
-            let mut alive = 0;
-            for z in self.zones.iter_mut() {
-                let raw = temp_read_one(&z.path);
-                if raw < 0 {
-                    z.val = -1;
-                    continue;
-                }
-                alive += 1;
-                if z.val < 0 || z.ns == 0 {
-                    z.val = raw;
-                    z.ns = t;
-                } else {
-                    let dt = (t.wrapping_sub(z.ns)) as f64 / 1000.0;
-                    let dt = if dt <= 0.0 { 0.5 } else { dt };
-                    let mut delta = (raw - z.val) as f64;
-                    if delta > TEMP_MAX_RISE_CPS * dt {
-                        delta = TEMP_MAX_RISE_CPS * dt;
-                    }
-                    if delta < -TEMP_MAX_FALL_CPS * dt {
-                        delta = -TEMP_MAX_FALL_CPS * dt;
-                    }
-                    z.val += delta.round() as i32;
-                    z.ns = t;
-                }
-                if z.score >= 10 {
-                    if z.val > soc_max {
-                        soc_max = z.val;
-                    }
-                } else if z.score >= 6 {
-                    if z.val > cpu_max {
-                        cpu_max = z.val;
-                    }
-                } else if z.val > gpu_max {
-                    gpu_max = z.val;
-                }
-            }
-            if alive == 0 {
-                self.probed = false;
-                self.zones.clear();
-            } else {
-                if soc_max > 0 {
-                    if self.src != "sysfs-soc" {
-                        logf(&format!("thermal: sysfs SoC 温度 {}℃", soc_max));
-                        self.src = "sysfs-soc";
-                    }
-                    self.cached = soc_max;
-                    return soc_max;
-                }
-                if cpu_max > 0 {
-                    if self.src != "sysfs" {
-                        logf(&format!("thermal: sysfs CPU 温度 {}℃", cpu_max));
-                        self.src = "sysfs";
-                    }
-                    self.cached = cpu_max;
-                    return cpu_max;
-                }
-                if gpu_max > 0 {
-                    if self.src != "sysfs-gpu" {
-                        logf(&format!("thermal: sysfs GPU 兜底温度 {}℃", gpu_max));
-                        self.src = "sysfs-gpu";
-                    }
-                    self.cached = gpu_max;
-                    return gpu_max;
-                }
-            }
-        }
-
-        // 2) HAL 最后兜底
-        let hv = self.hal.get();
-        if hv > 0 {
-            let src: &'static str = if self.hal.is_soc() { "hal" } else { "hal-cpu" };
-            if self.src != src {
-                logf(&format!("thermal: 使用 thermal HAL 温度 {}℃（{}）", hv, src));
-                self.src = src;
-            }
-            self.cached = hv;
-            return hv;
-        }
-        if self.src == "hal" || self.src == "hal-cpu" {
-            logf("thermal: HAL 温度不可用");
-            self.src = "none";
-        }
-        self.cached
-    }
-}
-
-// ---------------- 内核参数备份/还原 ----------------
-
-fn params_backup() {
-    let _ = fs::create_dir_all(format!("{}/backup", DATA_DIR));
-    let mut s = String::new();
-    for k in ["ifas_enable", "enable_gpu_policy", "fixed_target_fps"] {
-        if let Ok(v) = fs::read_to_string(param_path(k)) {
-            s.push_str(&format!("{} {}\n", k, v.trim()));
-        }
-    }
-    if !s.is_empty() {
-        let _ = fs::write(PARAMS_BAK, s);
-    }
-}
-
-fn params_restore_from_text(text: &str) -> usize {
-    let mut n = 0;
-    for line in text.lines() {
-        let Some((k, v)) = line.split_once(' ') else { continue };
-        if write_str(&param_path(k), v) {
-            n += 1;
-        }
-    }
-    n
-}
-
-/// 应用网页端保存的内核参数（/data/adb/findingx/kernel_params.conf）。
-/// 这些是用户改过的 ifas.ko 参数：网页写入时立即生效，重启后由这里重新应用。
-fn params_apply_saved() -> usize {
-    let Ok(s) = fs::read_to_string(format!("{}/kernel_params.conf", DATA_DIR)) else {
-        return 0;
-    };
-    let mut n = 0;
-    for line in s.lines() {
-        let line = line.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        let Some((k, v)) = line.split_once('=') else { continue };
-        let k = k.trim();
-        let v = v.trim();
-        if k.is_empty() || v.is_empty() {
-            continue;
-        }
-        // 这三个由 fxd 自己接管，不能用保存值覆盖
-        if k == "ifas_enable" || k == "enable_gpu_policy" || k == "fixed_target_fps" {
-            continue;
-        }
-        if write_str(&param_path(k), v) {
-            n += 1;
-        }
-    }
-    n
-}
-
-fn params_restore_bak() -> usize {
-    let Ok(s) = fs::read_to_string(PARAMS_BAK) else { return 0 };
-    let n = params_restore_from_text(&s);
-    let _ = fs::remove_file(PARAMS_BAK);
-    n
-}
-
-/// 启动时：先还原上次崩溃残留的备份，再重新备份当前值并应用目标值。
-fn params_prepare(cfg: &Config) {
-    if fs::metadata(PARAMS_BAK).is_ok() {
-        let n = params_restore_bak();
-        if n > 0 {
-            logf(&format!("params: 还原上次崩溃残留备份（{} 项）", n));
-        }
-    }
-    params_backup();
-    // ifas_enable：总闸（备份后强制打开）
-    if write_str(&param_path("ifas_enable"), "1") {
-        logf("params: ifas_enable=1");
-    } else {
-        logf("params: ifas_enable 写入失败（节点不存在？IFAS 空转）");
-    }
-    // enable_gpu_policy：GPU 通道门控（反汇编结论 §3：默认 0 = GPU 事件无效）
-    if fs::metadata(param_path("enable_gpu_policy")).is_ok() {
-        if cfg.enable_gpu_policy {
-            if write_str(&param_path("enable_gpu_policy"), "1") {
-                logf("params: enable_gpu_policy=1（GPU 通道已解锁）");
-            }
-        } else {
-            logf("params: ENABLE_GPU_POLICY=0，保持内核默认");
-        }
-    } else {
-        logf("params: 无 enable_gpu_policy 节点（本 ko 无 GPU 策略）");
-    }
-    // fixed_target_fps：内核换算帧周期的目标值，跟随 TARGET_FPS。
-    // 高刷（144/165）时不同步，内核仍按 60fps 的帧预算衡量事件间隔。
-    if fs::metadata(param_path("fixed_target_fps")).is_ok() {
-        let v = cfg.target_fps.to_string();
-        if write_str(&param_path("fixed_target_fps"), &v) {
-            logf(&format!("params: fixed_target_fps={}（跟随 TARGET_FPS）", cfg.target_fps));
-        }
-    }
-    // 重新应用网页端保存过的内核参数（重启后保留）
-    let n = params_apply_saved();
-    if n > 0 {
-        logf(&format!("params: 已重新应用 {} 项保存的内核参数", n));
-    }
-}
-
-fn params_restore_all() {
-    let n = params_restore_bak();
-    if n > 0 {
-        logf(&format!("params: 已还原 {} 项（退出）", n));
-    }
-}
-
 // ---------------- 目标进程 ----------------
 
 /// IFAS 模式的性能档位（对应配置 LEVEL 1-4）：
@@ -997,13 +451,6 @@ fn find_pid_and_pkg(name: &str) -> (u32, String) {
 
 // ---------------- state.json ----------------
 
-fn write_state(s: &str) {
-    let tmp = format!("{}.tmp", STATE_PATH);
-    if fs::write(&tmp, s).is_ok() {
-        let _ = fs::rename(&tmp, STATE_PATH);
-    }
-}
-
 // ---------------- 主循环 ----------------
 
 struct Stats {
@@ -1014,192 +461,10 @@ struct Stats {
 }
 
 /// 应用档位并同步 guard 目标（run_fas / run_sf_compat 共用）。
-fn apply_and_sync(w: &mut CpuWriter, guard: &Guard, lv: usize) {
-    let _ = w.apply(lv);
-    let targets = w.guard_targets();
-    guard.update(
-        targets
-            .iter()
-            .map(|(dir, min, max)| fxd::guard::Target {
-                dir: dir.clone(),
-                min: *min,
-                max: *max,
-            })
-            .collect(),
-    );
-    let t: Vec<String> = targets
-        .iter()
-        .map(|(dir, mn, mx)| {
-            let name = dir
-                .file_name()
-                .map(|s| s.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            format!("{}={}/{}", name, mn, mx)
-        })
-        .collect();
-    logf(&format!(
-        "apply: level={} 目标[{}] gpu={}",
-        lv,
-        t.join(" "),
-        gpu_freq_str()
-    ));
-}
-
-fn read_val(p: &Path) -> String {
-    fs::read_to_string(p)
-        .map(|s| s.trim().to_string())
-        .unwrap_or_else(|_| "?".to_string())
-}
-
 /// GPU 频率：Adreno kgsl 优先，取不到返回 "?"
-fn gpu_freq_str() -> String {
-    const PATHS: [&str; 2] = [
-        "/sys/class/kgsl/kgsl-3d0/gpuclk",
-        "/sys/class/kgsl/kgsl-3d0/devfreq/cur_freq",
-    ];
-    for p in PATHS {
-        if let Ok(s) = fs::read_to_string(p) {
-            if let Ok(v) = s.trim().parse::<u64>() {
-                return format!("{}MHz", v / 1_000_000);
-            }
-        }
-    }
-    "?".to_string()
-}
-
 fn run_fas(cfg: &Config) -> i32 {
-    // IFAS 隔离：存在则停用其策略，避免与直写双写冲突
-    if Path::new("/sys/module/ifas").exists() {
-        let p = format!("{}/ifas_enable", PARAM_DIR);
-        if fs::read_to_string(&p)
-            .map(|s| s.trim().to_string())
-            .unwrap_or_default()
-            != "0"
-            && fs::write(&p, "0").is_ok() {
-                logf("fas: IFAS 策略停摆（ifas_enable=0），cpufreq 由 FAS 接管");
-            }
-    }
-
-    let mut w = CpuWriter::discover();
-    w.recover_from_bak();
-    w.backup();
-    if w.count() == 0 {
-        logf("fas: 未发现 cpufreq policy，退出");
-        let _ = fs::remove_file(PID_PATH);
-        return 1;
-    }
-
-    let ecfg = engine::FasCfg {
-        boost_up_pct: cfg.boost_up_pct,
-        boost_down_pct: cfg.boost_down_pct,
-        short_ms: cfg.short_ms,
-        long_ms: cfg.long_ms,
-        cool_up_ns: cfg.cool_up_ms * 1_000_000,
-        cool_down_ns: cfg.cool_down_ms * 1_000_000,
-    };
-    // cpufreq 守卫：外部（Cube/ZPerfCubeService）改写 scaling_min/max_freq 后回写 FAS 目标
-    let guard = Guard::start();
-    let mut st = engine::FasState::default();
-    let hal_temp = Arc::new(HalTemp::new());
-    let mut temp = Thermal::new(hal_temp);
-    temp.probe();
-    let target_ns = 1_000_000_000u64 / cfg.target_fps.max(1) as u64;
-    let mut due = Instant::now();
-    let mut state_due = Instant::now();
-    let mut tel_due = Instant::now();
-    let mut last_ft: Option<u32>;
-    logf(&format!(
-        "fas: 启动（fps={} boost={}/{} 窗={}/{}ms 冷却={}/{}ms）",
-        cfg.target_fps,
-        cfg.boost_up_pct,
-        cfg.boost_down_pct,
-        cfg.short_ms,
-        cfg.long_ms,
-        cfg.cool_up_ms,
-        cfg.cool_down_ms
-    ));
-
-    loop {
-        if STOP.load(Ordering::SeqCst) {
-            break;
-        }
-        let now = Instant::now();
-        if now < due {
-            sleep(due - now);
-            continue;
-        }
-        due = now + Duration::from_millis(cfg.short_ms.max(200));
-
-        // 前台门控
-        let fg = sampler::foreground_pkg();
-        let active = cfg.target_apps.is_empty()
-            || fg.as_deref().is_some_and(|p| {
-                cfg.target_apps.iter().any(|t| p == t || p.starts_with(t))
-            });
-        let (last_stamp, intervals) = sampler::sample();
-        let temp_c = temp.read();
-
-        if !active || intervals.is_empty() {
-            if st.level != 0 {
-                st.level = 0;
-                apply_and_sync(&mut w, &guard, 0);
-                logf("fas: 无目标应用 → 深度省电档（0）");
-            }
-        } else if let Some(lv) = st.feed(&ecfg, last_stamp, &intervals, target_ns) {
-            apply_and_sync(&mut w, &guard, lv as usize);
-            logf(&format!("fas: level={} ft={}µs", lv, sampler::median_us(&intervals).unwrap_or(0)));
-        }
-        last_ft = sampler::median_us(&intervals);
-
-        if Instant::now() >= tel_due {
-            tel_due = Instant::now() + Duration::from_secs(5);
-            let mut parts = Vec::new();
-            for (dir, _mn, _mx) in w.guard_targets() {
-                let name = dir
-                    .file_name()
-                    .map(|s| s.to_string_lossy().into_owned())
-                    .unwrap_or_default();
-                parts.push(format!(
-                    "{}={}/{}",
-                    name,
-                    read_val(&dir.join("scaling_min_freq")),
-                    read_val(&dir.join("scaling_max_freq"))
-                ));
-            }
-            logf(&format!(
-                "fas: 实测 level={} gpu={} {}",
-                st.level,
-                gpu_freq_str(),
-                parts.join(" ")
-            ));
-        }
-
-        if Instant::now() >= state_due {
-            state_due = Instant::now() + Duration::from_secs(1);
-            let fas_target_us = target_ns / 1000;
-            write_state(&format!(
-                "{{\"engaged\":{},\"tid\":0,\"busy\":{},\"temp\":{},\"overTemp\":false,\"ceilingLow\":false,\"frames\":{},\"events\":{},\"engages\":{},\"releases\":{},\"dev\":true,\"kernel\":\"{}\",\"kernelProfile\":\"{}\",\"fasLevel\":{},\"fasFt\":{},\"fasTarget\":{}}}",
-                st.level > 0,
-                last_ft.unwrap_or(0),
-                temp_c,
-                0,
-                0,
-                st.level as u64,
-                0,
-                detect_kernel(),
-                profile_of(&detect_kernel(), &cfg.kernel_profile),
-                st.level,
-                last_ft.unwrap_or(0),
-                fas_target_us
-            ));
-        }
-    }
-
-    logf("fas: 退出，还原 cpufreq 原值");
-    guard.stop();
-    let _ = w.restore();
-    let _ = fs::remove_file(PID_PATH);
-    0
+    let mut d = frame_loop::FasDecider::new(cfg);
+    frame_loop::run(cfg, &mut d, &STOP)
 }
 
 
@@ -1208,120 +473,8 @@ fn run_fas(cfg: &Config) -> i32 {
 /// 内核无 SF 通道（0x4040672d）时的用户态等价实现：
 /// dumpsys 帧间隔 → jank 比例 → 三档基础频率直写（对齐内核 SF 策略语义）。
 fn run_sf_compat(cfg: &Config) -> i32 {
-    // 停 IFAS 决策，避免与用户态直写双写
-    if Path::new("/sys/module/ifas").exists() {
-        let p = param_path("ifas_enable");
-        let cur = fs::read_to_string(&p).unwrap_or_default();
-        if cur.trim() != "0" && write_str(&p, "0") {
-            logf("sf-compat: ifas_enable=0（内核策略停摆）");
-        }
-    }
-
-    let mut w = CpuWriter::discover();
-    w.recover_from_bak();
-    w.backup();
-    if w.count() == 0 {
-        logf("sf-compat: 未发现 cpufreq policy，退出");
-        return 1;
-    }
-
-    let golden_ns = 1_000_000_000u64 / cfg.target_fps.max(1) as u64;
-    let scfg = sf_compat::SfCompatCfg {
-        golden_ns,
-        jank_l0: cfg.sf_jank_l0,
-        jank_l1: cfg.sf_jank_l1,
-        jank_l2: cfg.sf_jank_l2,
-        match_count: cfg.sf_match_count,
-    };
-    let mut st = sf_compat::SfCompatState::default();
-    let guard = Guard::start();
-    let hal_temp = Arc::new(HalTemp::new());
-    let mut temp = Thermal::new(hal_temp);
-    temp.probe();
-
-    let mut due = Instant::now();
-    let mut state_due = Instant::now();
-    let mut tel_due = Instant::now();
-    logf(&format!(
-        "sf-compat: 启动（golden={}ns jank={}/{}/{}% match={}）",
-        golden_ns, scfg.jank_l0, scfg.jank_l1, scfg.jank_l2, scfg.match_count
-    ));
-
-    loop {
-        if STOP.load(Ordering::SeqCst) {
-            break;
-        }
-        let now = Instant::now();
-        if now < due {
-            sleep(due - now);
-            continue;
-        }
-        due = now + Duration::from_millis(200);
-
-        let fg = sampler::foreground_pkg();
-        let active = cfg.target_apps.is_empty()
-            || fg.as_deref().is_some_and(|p| {
-                cfg.target_apps.iter().any(|t| p == t || p.starts_with(t))
-            });
-        let (_stamp, intervals) = sampler::sample();
-        let temp_c = temp.read();
-
-        if !active || intervals.is_empty() {
-            if st.level != 0 {
-                st.level = 0;
-                apply_and_sync(&mut w, &guard, sf_compat::level_to_index(0));
-                logf("sf-compat: 无目标应用 → L0");
-            }
-        } else if let Some(lv) = st.feed(&intervals, &scfg) {
-            apply_and_sync(&mut w, &guard, sf_compat::level_to_index(lv));
-            logf(&format!(
-                "sf-compat: level=L{} ft={}µs",
-                lv,
-                sampler::median_us(&intervals).unwrap_or(0)
-            ));
-        }
-
-        if Instant::now() >= state_due {
-            state_due = Instant::now() + Duration::from_secs(1);
-            write_state(&format!(
-                "{{\"engaged\":{},\"tid\":0,\"busy\":{},\"temp\":{},\"overTemp\":false,\"ceilingLow\":false,\"frames\":0,\"events\":0,\"engages\":0,\"releases\":0,\"dev\":true,\"kernel\":\"{}\",\"kernelProfile\":\"{}\",\"fasLevel\":{},\"sfCompat\":true}}",
-                st.level > 0,
-                sampler::median_us(&intervals).unwrap_or(0),
-                temp_c,
-                detect_kernel(),
-                profile_of(&detect_kernel(), &cfg.kernel_profile),
-                st.level
-            ));
-        }
-
-        if Instant::now() >= tel_due {
-            tel_due = Instant::now() + Duration::from_secs(5);
-            let mut parts = Vec::new();
-            for (dir, _mn, _mx) in w.guard_targets() {
-                let name = dir
-                    .file_name()
-                    .map(|s| s.to_string_lossy().into_owned())
-                    .unwrap_or_default();
-                parts.push(format!(
-                    "{}={}/{}",
-                    name,
-                    read_val(&dir.join("scaling_min_freq")),
-                    read_val(&dir.join("scaling_max_freq"))
-                ));
-            }
-            logf(&format!(
-                "sf-compat: 实测 level={} gpu={} {}",
-                st.level,
-                gpu_freq_str(),
-                parts.join(" ")
-            ));
-        }
-    }
-
-    logf("sf-compat: 退出，还原 cpufreq 原值");
-    guard.stop();
-    let _ = w.restore();
-    0
+    let mut d = frame_loop::SfCompatDecider::new(cfg);
+    frame_loop::run(cfg, &mut d, &STOP)
 }
 
 fn cmd_run() -> i32 {
@@ -1368,7 +521,7 @@ fn cmd_run() -> i32 {
         return rc;
     }
 
-    params_prepare(&cfg);
+    params::prepare(&cfg);
 
     // 打开设备
     let dev: Option<std::fs::File> = fs::OpenOptions::new()
@@ -1722,8 +875,8 @@ fn cmd_run() -> i32 {
             // 之前只在 GPU 帧对分支里 +1，默认关闭 GPU 事件时恒为 0）
             stats.frames += 1;
         } else {
-            // 空闲：低频轮询
-            sleep(Duration::from_millis(200));
+            // 空闲：按 SAMPLE_MS 轮询（下限 16ms，避免 1ms 配置导致 busy loop）
+            sleep(Duration::from_millis(cfg.sample_ms.clamp(16, 200)));
         }
 
         // state.json（1s 一次）
@@ -1762,7 +915,7 @@ fn cmd_run() -> i32 {
         eas.restore();
     }
     drop(dev);
-    params_restore_all();
+    params::restore_all();
     write_state("{\"engaged\":false,\"exited\":true}");
     logf("fxd 退出：还原完成");
     if switch_to_sf_compat {
@@ -1801,8 +954,8 @@ fn cmd_status() -> i32 {
 
 fn cmd_recover() -> i32 {
     let mut n = 0;
-    if fs::metadata(PARAMS_BAK).is_ok() {
-        n += params_restore_bak() as u32;
+    if fs::metadata(params::PARAMS_BAK).is_ok() {
+        n += params::restore_bak() as u32;
     }
     if n > 0 {
         println!("已还原 {} 项（详见 {}）", n, LOG_PATH);

@@ -10,3 +10,4 @@ archive/xt/*.idsig
 archive/xt/apkxt/build/
 release/CubePayload/
 FindingXS-*/
+findingx/bin/fxd

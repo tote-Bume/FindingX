@@ -75,6 +75,14 @@ powershell -File build\build.ps1 -Version 2.2.21 -Code 10076
 3. **温控已移除（4.1.00）**：温度只做显示，不参与升降档，不再提供 `TEMP_*` 配置。
 4. **无 WebUI（4.1.00 起）**：控制面为 `findingx.conf` 与 `bin/fx.sh`，不再打包 webroot/webui.sh。
 
+## 分支与归档
+
+- `Xs`：当前开发线（4.1.x），唯一的活跃分支。
+- `fx`：冻结基线（FindingX 2.2.25），只读参考，不再更新。
+- `archive/xt`：XT 线（Zig 实现 + APK 工程）冻结归档，不参与当前构建。
+- `docs/FAS-FUSION-PLAN.md`：4.0 之前的融合规划，已标注归档；以源码与
+  `findingx/docs/IFAS-KO-VERIFICATION.md` 为准。
+
 ## 版本
 
 - XS 线：`4.1.x / 4010x`（4.1.00 起：无 WebUI、IFAS 默认、调频不受温度限制）
