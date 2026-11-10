@@ -19,8 +19,8 @@ import zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = os.path.join(ROOT, "findingx")
-FILES = ["bin", "config", "docs", "webroot", "customize.sh",
-         "post-fs-data.sh", "service.sh", "uninstall.sh", "webui.sh"]
+FILES = ["bin", "config", "docs", "customize.sh",
+         "post-fs-data.sh", "service.sh", "uninstall.sh"]
 
 FORBIDDEN = ("thread_allocation", "miui", "joyose", "oiface", "oplus", "hyperos", "coloros")
 
@@ -100,14 +100,12 @@ def main():
             fail("README.md must not be packed")
         if any(n == "bin/ifas.ko" for n in names):
             fail("bin/ifas.ko must not be bundled")
-        if not any(n.startswith("webroot/") for n in names):
-            fail("webroot missing")
-        for need in ("bin/fxd", "bin/fx.sh", "bin/watchdog.sh", "webui.sh"):
+        for need in ("bin/fxd", "bin/fx.sh", "bin/watchdog.sh"):
             if need not in names:
                 fail("missing " + need)
 
         conf = z.read("config/findingx.conf").decode("utf-8")
-        for key in ("TEMP_LIMIT=0", "ENABLE_SF_IOCTL=1", "KERNEL_PROFILE=auto"):
+        for key in ("KERNEL_PROFILE=auto",):
             if key not in conf:
                 fail("config default drift: expected " + key)
 

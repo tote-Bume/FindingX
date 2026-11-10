@@ -138,7 +138,7 @@ copy_from_user(sp, arg, 0x28)          // 包大小 40 字节，确认
 
 - 三代 ko 的 **CPU / GPU / CONNECT 命令字与 40 字节包结构完全一致**（tid@0x00、startend@0x04、identifier@0x20），现有投递逻辑跨内核无需改动。
 - 只有 6.18 新增 SF 策略：`perfmgr_do_policy_sf`、`sf_l0/l1/l2_handler`、`sf_calculate_frequency_by_ttd`、`sf_enhanced_freq_by_frame_drop_window`、`sf_apply_boost`、`do_sf_maxfreq_release_work`，对应参数 `enable_sf_policy`、`sf_stepup/down_scaling`、`sf_base_freq_l0-2`、`sf_jank_ratio_l0-2`、`sf_k_factor`、`sf_golden_ns`、`sf_frame_match_count(_gate)`、`ifas_detect_sf_bottleneck`。
-- 6.18 的 SF 包为 64 字节，字段布局由反汇编推断：`0x00 u32` / `0x04 u32` / `0x20 u64` / `0x28 u64` / `0x30 u64` / `0x38 u64`。**尚未真机验证；4.0.04 起 `ENABLE_SF_IOCTL` 默认 1，所有内核都尝试发送，旧内核失败后自动降级为 60s 探测。**
+- 6.18 的 SF 包为 64 字节，字段布局由反汇编推断：`0x00 u32` / `0x04 u32` / `0x20 u64` / `0x28 u64` / `0x30 u64` / `0x38 u64`。**尚未真机验证；4.1.00 起 SF 全内核强开（无开关），旧内核失败后由 `sf_compat` 接管。**
 - `perfmgr_notify_qudeq` 在 6.18 中不再作为导出符号出现，但 CPU 分支仍按 40 字节包处理，行为未变。
 
 策略识别：`customize.sh` 在刷入时读 `uname -r` 写入 `KERNEL_PROFILE`；`fxd` 启动时若为 `auto` 则现场读 `/proc/sys/kernel/osrelease`。4.0.04 起 SF 通道不再按内核版本门控（`sf_allowed` 恒真），所有内核都尝试发送。
@@ -153,7 +153,7 @@ copy_from_user(sp, arg, 0x28)          // 包大小 40 字节，确认
 | 2 | `do_connect(pid,0,…)` 当"连接"用 | ✅ engage = `connect(tid, api=1)`；disengage = gpu_end + cpu + `connect(api=0)` → `do_maxfreq_release` | `cmd_run` engage/disengage 闭包 |
 | 3 | GPU boost 发 1 / release 发 0（帧语义反转） | ✅ engaged 期间每帧成对发 (1, 0)，间隔 = 帧周期 | `cmd_run` 帧节奏投递段 |
 | 4 | `REFRESH_MS` 800/1000 续期 | ✅ 已删除：engaged 按帧节奏持续投递，空闲 200ms 轮询，内核 `delay_num_frame` 超时兜底 | `cmd_run` |
-| 5 | `push_sf`/`ENABLE_SF` 死通道 | ✅ 按附录三代对照演进：0x4040672d 在 6.18 ko（52 参数版）真实存在，4.0.04 起取消内核版本门控（`sf_allowed` 恒真），`ENABLE_SF_IOCTL` 默认 1，旧内核失败后自动降级为 60s 探测。§8-5 的"整个删除"基于旧 ko 结论，已被附录修正 | `main.rs ioctl_sf / sf_allowed` |
+| 5 | `push_sf`/`ENABLE_SF` 死通道 | ✅ 按附录三代对照演进：0x4040672d 在 6.18 ko（52 参数版）真实存在，4.1.00 起 SF 全内核强开（无开关、无内核版本门控），旧内核失败后由 `sf_compat` 接管。§8-5 的"整个删除"基于旧 ko 结论，已被附录修正 | `main.rs ioctl_sf / sf_allowed` |
 | 6 | 温控/BOOST_MAX_MS 用户态棘轮 | ✅ 保留 Ceiling（分级 + 迟滞 + 上升率预判），释放动作不依赖 connect(0) | `cmd_run` 温度段 |
 | 7 | SF 引擎照搬 sf-smooth | ✅ `sf.conf` 由 post-fs-data 写入 `debug.sf.*` | `sf.conf / post-fs-data.sh` |
 
@@ -244,3 +244,19 @@ fixed_target_fps 等）均为整数计数，不受影响。
 
 局限：仍然依赖 `dumpsys SurfaceFlinger --latency` 作为帧时间来源（与 FAS 模式
 相同），不是 hook libgui；帧时间口径与内核 SF 的 TTD 有差异，属已知边界。
+
+## 13. IFAS + EAS 联动（4.1.00）
+
+IFAS 管内核频率，EAS 管调度选核/选频，两者互不知道对方状态。engage 时提升
+top-app 的 uclamp / schedtune 下限，release 还原，让二者同向发力：
+
+| 探测节点（按序） | engage 写入值 |
+|---|---|
+| `/dev/stune/top-app/schedtune.boost` | 10 |
+| `/dev/stune/top-app/uclamp.min` | 1024 |
+| `/dev/cpuctl/top-app/cpu.uclamp.min` | 1024 |
+| `/sys/fs/cgroup/cpu/top-app/cpu.uclamp.min` | 1024 |
+
+- 配置 `EAS_SYNC=1`（默认开）；节点不存在时自动跳过，只记一条日志。
+- 只在 IFAS 模式（`cmd_run`）生效；FAS / sf_compat 模式不叠加。
+- 退出与每次 release 都会写回原值，崩溃残留由下次启动的探测/写入覆盖。

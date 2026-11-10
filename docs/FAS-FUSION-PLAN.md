@@ -71,7 +71,7 @@ fxd (Rust, 单进程)
 │             GPU 直写（Adreno kgsl）—— Phase 3
 ├── ifas-legacy  IFAS ioctl 投递（IFAS_MODE=1 时才活跃）
 ├── config/rules 配置解析 + 值域校验（rules.rs 已有测试）
-└── webui/state  WebUI 后端 + state.json（不变）
+└── state.json   状态输出（4.1.00 起移除 WebUI 后端）
 ```
 
 保留的 Finding X 资产：Rust 工程、rules.rs 校验与测试、WebUI 全套（60 主题/搜索/折叠/环境入口）、watchdog、日志轮转、备份还原、打包守卫、build.ps1。

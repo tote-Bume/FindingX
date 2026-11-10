@@ -23,6 +23,7 @@ use fxd::rules::{app_level, parse_config, profile_of, Config};
 use fxd::engine;
 use fxd::sampler;
 use fxd::sf_compat;
+use fxd::eas::EasSync;
 use fxd::guard::Guard;
 use fxd::writer::CpuWriter;
 use std::path::Path;
@@ -31,13 +32,11 @@ use std::path::Path;
 
 const DEV_PATH: &str = "/proc/perfmgr/perf_ioctl";
 const PARAM_DIR: &str = "/sys/module/ifas/parameters";
-const SYSFS_IFAS: &str = "/sys/kernel/ifas";
 const DATA_DIR: &str = "/data/adb/findingx";
 const LOG_PATH: &str = "/data/adb/findingx/log/fxd.log";
 const STATE_PATH: &str = "/data/adb/findingx/state.json";
 const PID_PATH: &str = "/data/adb/findingx/fxd.pid";
 const PARAMS_BAK: &str = "/data/adb/findingx/backup/params.bak";
-const CEIL_BAK: &str = "/data/adb/findingx/backup/ceiling.bak";
 
 const CMD_CPU: u64 = 0x40286701;
 const CMD_GPU: u64 = 0x4028671e;
@@ -81,7 +80,7 @@ extern "C" fn on_signal(_sig: i32) {
     STOP.store(true, Ordering::SeqCst);
 }
 
-/// 配置保存后由 webui.sh 发 SIGUSR1：立即重载，不等 5s 轮询
+/// 配置保存后由 fx.sh / 外部脚本发 SIGUSR1：立即重载，不等 5s 轮询
 extern "C" fn on_usr1(_sig: i32) {
     RELOAD.store(true, Ordering::SeqCst);
 }
@@ -120,7 +119,7 @@ fn ioctl_pkg(fd: i32, cmd: u64, tid: u32, startend: u32, ident: u64) -> bool {
 // 包布局来自 device_ioctl 反汇编：
 //   缓冲区 0x40 字节；读取 sp+0x10（=buf+0x00 两个 u32）、
 //   sp+0x30（=buf+0x20 两个 u64）、sp+0x40（=buf+0x30 两个 u64）。
-// 旧 ko 没有这个命令，会返回 -1，所以默认关闭（ENABLE_SF_IOCTL=0）。
+// 4.1.00 起无开关、全内核强开；旧 ko 返回 -1 后由失败降级处理。
 
 const CMD_SF: u64 = 0x4040672d;
 
@@ -238,10 +237,6 @@ fn logf(msg: &str) {
 
 fn read_i64(path: &str) -> Option<i64> {
     fs::read_to_string(path).ok()?.trim().parse::<i64>().ok()
-}
-
-fn read_u64(path: &str) -> Option<u64> {
-    fs::read_to_string(path).ok()?.trim().parse::<u64>().ok()
 }
 
 fn write_str(path: &str, val: &str) -> bool {
@@ -850,109 +845,6 @@ impl Thermal {
     }
 }
 
-// ---------------- 频率上限（超温兜底） ----------------
-
-struct Ceiling {
-    orig: Vec<(String, String)>, // (path, 原始读数原文) —— 写回原文，单位安全
-    applied_pct: i32,
-}
-
-impl Ceiling {
-    fn new() -> Self {
-        Ceiling { orig: Vec::new(), applied_pct: -1 }
-    }
-
-    fn save_orig(&mut self) {
-        self.orig.clear();
-        for c in 0..3 {
-            let p = format!("{}/cpu_max_freq_ceiling_cluster{}", SYSFS_IFAS, c);
-            let Ok(md) = fs::metadata(&p) else { continue };
-            if md.permissions().readonly() {
-                continue;
-            }
-            if let Ok(v) = fs::read_to_string(&p) {
-                let v = v.trim().to_string();
-                if !v.is_empty() {
-                    self.orig.push((p, v));
-                }
-            }
-        }
-        // 备份到文件（崩溃恢复用）
-        if !self.orig.is_empty() {
-            let mut s = String::new();
-            for (p, v) in &self.orig {
-                s.push_str(&format!("{} {}\n", p, v));
-            }
-            let _ = fs::create_dir_all(format!("{}/backup", DATA_DIR));
-            let _ = fs::write(CEIL_BAK, s);
-        }
-    }
-
-    /// pct<100 → 压制；pct>=100 → 写回原值
-    fn set_pct(&mut self, pct: i32) -> bool {
-        if pct >= 100 {
-            if self.applied_pct <= 0 {
-                return true;
-            }
-            let mut ok = 0;
-            for (p, v) in &self.orig {
-                if write_str(p, v) {
-                    ok += 1;
-                }
-            }
-            if ok > 0 || self.orig.is_empty() {
-                self.applied_pct = 0;
-                let _ = fs::remove_file(CEIL_BAK);
-                return true;
-            }
-            return false;
-        }
-        if pct == self.applied_pct {
-            return true;
-        }
-        // 按 cpuinfo_max_freq 分簇换算 MHz（写入单位：MHz）
-        let mut freqs: Vec<u64> = Vec::new();
-        for i in 0..32 {
-            if let Some(f) = read_u64(&format!(
-                "/sys/devices/system/cpu/cpu{}/cpufreq/cpuinfo_max_freq",
-                i
-            )) {
-                if freqs.last() != Some(&f) {
-                    freqs.push(f);
-                }
-            }
-        }
-        let mut wrote = 0;
-        for (idx, (p, _)) in self.orig.iter().enumerate() {
-            let Some(&maxkhz) = freqs.get(idx) else { break };
-            let mhz = maxkhz / 1000 * pct as u64 / 100;
-            if write_str(p, &mhz.to_string()) {
-                wrote += 1;
-            }
-        }
-        if wrote > 0 {
-            self.applied_pct = pct;
-            true
-        } else {
-            false
-        }
-    }
-
-    /// 崩溃恢复：把备份文件里的原值写回
-    fn recover_from_bak() -> bool {
-        let Ok(s) = fs::read_to_string(CEIL_BAK) else { return false };
-        let mut ok = 0;
-        for line in s.lines() {
-            let Some((p, v)) = line.split_once(' ') else { continue };
-            if write_str(p, v) {
-                ok += 1;
-            }
-        }
-        let _ = fs::remove_file(CEIL_BAK);
-        ok > 0
-    }
-}
-
 // ---------------- 内核参数备份/还原 ----------------
 
 fn params_backup() {
@@ -1021,11 +913,6 @@ fn params_prepare(cfg: &Config) {
         let n = params_restore_bak();
         if n > 0 {
             logf(&format!("params: 还原上次崩溃残留备份（{} 项）", n));
-        }
-    }
-    if fs::metadata(CEIL_BAK).is_ok() {
-        if Ceiling::recover_from_bak() {
-            logf("ceiling: 还原上次崩溃残留的频率上限");
         }
     }
     params_backup();
@@ -1125,8 +1012,8 @@ struct Stats {
 // ---------------- FAS 模式：帧时间直控 ----------------
 
 /// 应用档位并同步 guard 目标（run_fas / run_sf_compat 共用）。
-fn apply_and_sync(w: &mut CpuWriter, guard: &Guard, lv: usize, temp_c: i32, thermal: bool) {
-    let _ = w.apply(lv, temp_c, thermal);
+fn apply_and_sync(w: &mut CpuWriter, guard: &Guard, lv: usize) {
+    let _ = w.apply(lv);
     let targets = w.guard_targets();
     guard.update(
         targets
@@ -1222,15 +1109,14 @@ fn run_fas(cfg: &Config) -> i32 {
     let mut tel_due = Instant::now();
     let mut last_ft: Option<u32> = None;
     logf(&format!(
-        "fas: 启动（fps={} boost={}/{} 窗={}/{}ms 冷却={}/{}ms thermal={}）",
+        "fas: 启动（fps={} boost={}/{} 窗={}/{}ms 冷却={}/{}ms）",
         cfg.target_fps,
         cfg.boost_up_pct,
         cfg.boost_down_pct,
         cfg.short_ms,
         cfg.long_ms,
         cfg.cool_up_ms,
-        cfg.cool_down_ms,
-        cfg.fas_thermal
+        cfg.cool_down_ms
     ));
 
     loop {
@@ -1256,17 +1142,12 @@ fn run_fas(cfg: &Config) -> i32 {
         if !active || intervals.is_empty() {
             if st.level != 0 {
                 st.level = 0;
-                apply_and_sync(&mut w, &guard, 0, temp_c, cfg.fas_thermal);
+                apply_and_sync(&mut w, &guard, 0);
                 logf("fas: 无目标应用 → 深度省电档（0）");
             }
         } else if let Some(lv) = st.feed(&ecfg, last_stamp, &intervals, target_ns) {
-            apply_and_sync(&mut w, &guard, lv as usize, temp_c, cfg.fas_thermal);
-            logf(&format!(
-                "fas: level={} ft={}µs derate={}",
-                lv,
-                sampler::median_us(&intervals).unwrap_or(0),
-                if cfg.fas_thermal { engine::derate(temp_c) } else { 100 }
-            ));
+            apply_and_sync(&mut w, &guard, lv as usize);
+            logf(&format!("fas: level={} ft={}µs", lv, sampler::median_us(&intervals).unwrap_or(0)));
         }
         last_ft = sampler::median_us(&intervals);
 
@@ -1388,23 +1269,11 @@ fn run_sf_compat(cfg: &Config) -> i32 {
         if !active || intervals.is_empty() {
             if st.level != 0 {
                 st.level = 0;
-                apply_and_sync(
-                    &mut w,
-                    &guard,
-                    sf_compat::level_to_index(0),
-                    temp_c,
-                    cfg.fas_thermal,
-                );
+                apply_and_sync(&mut w, &guard, sf_compat::level_to_index(0));
                 logf("sf-compat: 无目标应用 → L0");
             }
         } else if let Some(lv) = st.feed(&intervals, &scfg) {
-            apply_and_sync(
-                &mut w,
-                &guard,
-                sf_compat::level_to_index(lv),
-                temp_c,
-                cfg.fas_thermal,
-            );
+            apply_and_sync(&mut w, &guard, sf_compat::level_to_index(lv));
             logf(&format!(
                 "sf-compat: level=L{} ft={}µs",
                 lv,
@@ -1484,16 +1353,6 @@ fn cmd_run() -> i32 {
         cfg.target_fps = if r > 0 { r } else { 60 };
         logf(&format!("config: TARGET_FPS=0 自动检测刷新率 → {}", cfg.target_fps));
     }
-    // 防御：恢复温度 >= 上限会让门控在边界反复跨越（81/81 的典型症状），
-    // 自动拉开 8℃ 回差并写日志，避免用户配错后门控抖动。
-    if cfg.temp_limit > 0 && cfg.temp_resume >= cfg.temp_limit {
-        let fixed = (cfg.temp_limit - 8).max(30);
-        logf(&format!(
-            "config: TEMP_RESUME({}) >= TEMP_LIMIT({})，自动改为 {}",
-            cfg.temp_resume, cfg.temp_limit, fixed
-        ));
-        cfg.temp_resume = fixed;
-    }
     logf(&format!("fxd 启动 v{}（fps={} sample={}ms）", env!("CARGO_PKG_VERSION"), cfg.target_fps, cfg.sample_ms));
 
     if !cfg.enabled {
@@ -1510,9 +1369,6 @@ fn cmd_run() -> i32 {
     }
 
     params_prepare(&cfg);
-
-    let mut ceiling = Ceiling::new();
-    ceiling.save_orig();
 
     // 打开设备
     let dev: Option<std::fs::File> = fs::OpenOptions::new()
@@ -1556,15 +1412,19 @@ fn cmd_run() -> i32 {
     }
     let mut thermal = Thermal::new(hal_temp.clone());
 
+    // EAS 联动：engage 时提升 top-app uclamp/schedtune，release 还原
+    let eas = EasSync::probe();
+    if eas.probed {
+        logf(&format!("eas: 联动节点 {}", eas.describe()));
+    } else {
+        logf("eas: 未发现 uclamp/schedtune 节点，联动跳过");
+    }
+
     let mut engaged = false;
     let mut tid: u32 = 1; // 全局模式：tid=1 稳定标识
     let mut cur_pkg = String::new(); // 当前命中的目标包名（查应用档位）
     let mut scan_due = Instant::now();
     let mut low_cnt: u32 = 0;
-    let mut over_temp = false;
-    let mut ceiling_low_pct: i32 = 0;
-    let mut last_thermal: Option<(Instant, i32)> = None;
-    let mut rise_rate_cps: f64 = 0.0;
     let mut last_release: Option<Instant> = None;
     let mut busy: i32 = -1;
     let mut temp_c: i32 = -1;
@@ -1666,6 +1526,9 @@ fn cmd_run() -> i32 {
                     disengage(fd, tid, cfg.enable_gpu_events);
                     engaged = false;
                     stats.release_cnt += 1;
+                    if cfg.eas_sync {
+                        eas.restore();
+                    }
                 }
                 tid = found;
                 cur_pkg = found_pkg;
@@ -1677,6 +1540,9 @@ fn cmd_run() -> i32 {
                     engaged = false;
                     stats.release_cnt += 1;
                     logf("release: 目标进程退出");
+                    if cfg.eas_sync {
+                        eas.restore();
+                    }
                 }
                 tid = 1;
                 cur_pkg.clear();
@@ -1701,73 +1567,6 @@ fn cmd_run() -> i32 {
         // 温度
         temp_c = thermal.read();
 
-        // 温度变化率（预判用）：间隔 ≥0.5s 才更新
-        let now_t = Instant::now();
-        if let Some((lt, lv)) = last_thermal {
-            let dt = now_t.duration_since(lt).as_secs_f64();
-            if dt >= 0.5 && lv >= 0 && temp_c >= 0 {
-                rise_rate_cps = (temp_c - lv) as f64 / dt;
-                last_thermal = Some((now_t, temp_c));
-            }
-        } else {
-            last_thermal = Some((now_t, temp_c));
-        }
-
-        // 温度分级：找当前温度对应的压制档位（空表 = 单阈值逻辑）
-        let mut stage_pct: i32 = 100;
-        if cfg.temp_limit > 0 && temp_c >= 0 {
-            if cfg.temp_stages.is_empty() {
-                if temp_c >= cfg.temp_limit {
-                    stage_pct = cfg.temp_ceiling;
-                }
-            } else {
-                for (t, p) in &cfg.temp_stages {
-                    if temp_c >= *t && *p < stage_pct {
-                        stage_pct = *p;
-                    }
-                }
-                // 预判：上升过快且接近门控线，提前压到起始档
-                if rise_rate_cps > (cfg.temp_rise_rate as f64 / 10.0)
-                    && temp_c >= cfg.temp_limit - 5
-                    && stage_pct > cfg.temp_ceiling
-                {
-                    stage_pct = cfg.temp_ceiling;
-                }
-            }
-            // 迟滞：不急于恢复已压的档
-            if ceiling_low_pct > 0 && stage_pct > ceiling_low_pct && temp_c > cfg.temp_resume {
-                stage_pct = ceiling_low_pct;
-            }
-        }
-        over_temp = cfg.temp_limit > 0 && temp_c >= 0 && temp_c >= cfg.temp_limit;
-
-        // 应用压制 / 恢复
-        // 只在有目标应用（或正在投递）时压频。桌面/空闲不压：
-        // 否则开机热机阶段温度摸到 60℃ 就会写死 ceiling，
-        // 迟滞又要等降到 52℃ 才恢复——表现就是"进桌面发涩"。
-        let active_target = tid != 1 || !cur_pkg.is_empty() || engaged;
-        if active_target {
-            if stage_pct < 100 {
-                if ceiling.set_pct(stage_pct) && ceiling_low_pct != stage_pct {
-                    ceiling_low_pct = stage_pct;
-                    logf(&format!(
-                        "thermal: {}℃ → 最高频压至 {}%（温度变化 {:+.1}℃/s）",
-                        temp_c, stage_pct, rise_rate_cps
-                    ));
-                }
-            } else if ceiling_low_pct > 0 {
-                if ceiling.set_pct(100) {
-                    logf("thermal: 温度恢复，最高频上限已还原");
-                    ceiling_low_pct = 0;
-                }
-            }
-        } else if ceiling_low_pct > 0 {
-            if ceiling.set_pct(100) {
-                logf("thermal: 无目标应用，频率上限已还原");
-                ceiling_low_pct = 0;
-            }
-        }
-
         // 性能档位：当前目标应用优先，否则用全局档位
         let (eff_high, eff_low, eff_confirm, eff_cooldown) =
             LEVEL_PARAMS[(app_level(&cfg, &cur_pkg) - 1) as usize];
@@ -1781,26 +1580,26 @@ fn cmd_run() -> i32 {
 
         // 状态转移
         if engaged {
-            let should_release = over_temp
-                || (busy <= eff_low && low_cnt >= eff_confirm)
+            let should_release = (busy <= eff_low && low_cnt >= eff_confirm)
                 || (cfg.target_apps.is_empty() == false && tid == 1);
             if should_release && fd >= 0 {
                 disengage(fd, tid, cfg.enable_gpu_events);
                 engaged = false;
                 stats.release_cnt += 1;
                 last_release = Some(Instant::now());
-                if over_temp {
-                    logf(&format!("release: 超温保护 busy={}%", busy));
-                } else if !cfg.target_apps.is_empty() && tid == 1 {
+                if cfg.eas_sync {
+                    eas.restore();
+                }
+                if !cfg.target_apps.is_empty() && tid == 1 {
                     logf("release: 目标应用不在前台");
                 } else {
                     logf(&format!("release: busy={}% 连续{}拍", busy, low_cnt));
                 }
             }
-        } else if !over_temp
+        } else if
             // 目标应用不在前台（tid=1）时不做全局投递：否则会 engage 后
             // 立刻被 should_release 的“非目标前台”条件释放，形成空转
-            && (cfg.target_apps.is_empty() || tid != 1)
+            (cfg.target_apps.is_empty() || tid != 1)
             && busy >= eff_high
             && fd >= 0
             && last_release
@@ -1810,6 +1609,12 @@ fn cmd_run() -> i32 {
                 engaged = true;
                 stats.engage_cnt += 1;
                 logf(&format!("engage: tid={} busy={}%（gpu={} cpu={}）", tid, busy, bg, bc));
+                if cfg.eas_sync {
+                    let n = eas.boost();
+                    if n > 0 {
+                        logf(&format!("eas: 提升 top-app 调度下限（{} 个节点）", n));
+                    }
+                }
             } else {
                 logf("engage: connect 失败（dev 不可用？）");
             }
@@ -1846,7 +1651,7 @@ fn cmd_run() -> i32 {
             // SF 通道（4.0.04 起不再按内核版本门控）：所有内核都尝试发送。
             // 旧内核 ifas 没有 0x4040672d，调用返回 -1；连续失败后自动降级为
             // 每 60s 探测一次，CPU/GPU 通道不受影响。
-            if cfg.enable_sf_ioctl && Instant::now() >= sf_next_probe {
+            if Instant::now() >= sf_next_probe {
                 let frame_ns = (1_000_000_000u64 / cfg.target_fps.max(1) as u64) as u32;
                 if ioctl_sf(fd, tid, frame_ns) {
                     if sf_fail_cnt > 0 {
@@ -1890,8 +1695,8 @@ fn cmd_run() -> i32 {
                 tid,
                 busy,
                 temp_c,
-                over_temp,
-                ceiling_low_pct > 0,
+                false,
+                false,
                 stats.frames,
                 stats.events,
                 stats.engage_cnt,
@@ -1910,10 +1715,10 @@ fn cmd_run() -> i32 {
         disengage(fd, tid, cfg.enable_gpu_events);
         logf("release: 退出前归还（connect api=0 → do_maxfreq_release）");
     }
-    drop(dev);
-    if ceiling_low_pct > 0 {
-        ceiling.set_pct(100);
+    if cfg.eas_sync {
+        eas.restore();
     }
+    drop(dev);
     params_restore_all();
     write_state("{\"engaged\":false,\"exited\":true}");
     logf("fxd 退出：还原完成");
@@ -1953,11 +1758,6 @@ fn cmd_recover() -> i32 {
     let mut n = 0;
     if fs::metadata(PARAMS_BAK).is_ok() {
         n += params_restore_bak() as u32;
-    }
-    if fs::metadata(CEIL_BAK).is_ok() {
-        if Ceiling::recover_from_bak() {
-            n += 1;
-        }
     }
     if n > 0 {
         println!("已还原 {} 项（详见 {}）", n, LOG_PATH);

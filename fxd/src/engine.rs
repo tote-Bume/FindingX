@@ -12,19 +12,6 @@ pub const LEVELS: [(i32, i32, i32, i32); 6] = [
     (80, 100, 100, 1000),
 ];
 
-/// 温度折减（%）：75-89 → 85、90-94 → 70、95+ → 55
-pub fn derate(temp_c: i32) -> i32 {
-    if temp_c >= 95 {
-        55
-    } else if temp_c >= 90 {
-        70
-    } else if temp_c >= 75 {
-        85
-    } else {
-        100
-    }
-}
-
 #[derive(Debug, Clone)]
 pub struct FasCfg {
     pub boost_up_pct: i32,   // 短窗升档阈值（目标 × 115）
@@ -149,14 +136,6 @@ mod tests {
             t += iv;
         }
         (t, ivs)
-    }
-
-    #[test]
-    fn derate_bands() {
-        assert_eq!(derate(60), 100);
-        assert_eq!(derate(80), 85);
-        assert_eq!(derate(92), 70);
-        assert_eq!(derate(97), 55);
     }
 
     #[test]

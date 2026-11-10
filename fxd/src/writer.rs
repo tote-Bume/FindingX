@@ -116,8 +116,8 @@ impl CpuWriter {
         let _ = fs::write(CPUFREQ_BAK, text);
     }
 
-    /// 应用档位：`最终 maxPct = 档位 cpuMax% × derate%`（FAS Formula）
-    pub fn apply(&mut self, level_idx: usize, temp_c: i32, thermal: bool) -> Result<(), String> {
+    /// 应用档位：`maxPct = 档位 cpuMax%`（调频不受温度限制，4.1.00）
+    pub fn apply(&mut self, level_idx: usize) -> Result<(), String> {
         if self.policies.is_empty() {
             return Err("no cpufreq policies".into());
         }
@@ -125,7 +125,6 @@ impl CpuWriter {
         let lv = crate::engine::LEVELS
             .get(level_idx)
             .ok_or_else(|| "level out of range".to_string())?;
-        let derate = if thermal { crate::engine::derate(temp_c) } else { 100 };
         let n = self.policies.len();
         let mut targets = Vec::with_capacity(n);
         for (i, pol) in self.policies.iter().enumerate() {
@@ -140,7 +139,7 @@ impl CpuWriter {
                 .read_freq(pol, "cpuinfo_max_freq")
                 .or_else(|| self.read_freq(pol, "scaling_max_freq")) // S3 fallback
                 .ok_or_else(|| "cpuinfo_max_freq read failed".to_string())?;
-            let max = (base as i64 * max_pct as i64 * derate as i64) / (100 * 100);
+            let max = (base as i64 * max_pct as i64) / 100;
             // min 上限 50%：4.0.00 真机数据（CPU 恒定最高频、9.6W、帧率无改善）
             // 说明 min 顶到 70-80% 会让 governor 失去降频空间
             let min_pct = lv.0.min(50);

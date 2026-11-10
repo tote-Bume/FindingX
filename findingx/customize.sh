@@ -146,5 +146,5 @@ set_perm "$MODPATH/uninstall.sh" 0 0 0755
 ui_print "- 安装完成：重启后生效"
 ui_print "  IFAS 引擎：开机由 service.sh 拉起 fxd 守护"
 ui_print "  SF  引擎：post-fs-data 阶段写属性，本次开机即生效"
-ui_print "  WebUI：KernelSU 管理器中打开本模块的 WebUI"
+ui_print "  控制：编辑 /data/adb/findingx/findingx.conf 或使用 bin/fx.sh（4.1.00 起无 WebUI）"
 ui_print "****************************************"
