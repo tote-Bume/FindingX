@@ -24,6 +24,7 @@ use fxd::eas::EasSync;
 use fxd::decide;
 use fxd::frame_loop;
 use fxd::logging::{logf, LOG_PATH};
+use fxd::gfrc;
 use fxd::params;
 use fxd::thermal::{read_hal_soc_temp, HalTemp, Thermal};
 use fxd::sysfs::{detect_kernel, now_ms, param_path, write_state, write_str, DATA_DIR, STATE_PATH};
@@ -522,6 +523,7 @@ fn cmd_run() -> i32 {
     }
 
     params::prepare(&cfg);
+    gfrc::apply(&cfg);
 
     // 打开设备
     let dev: Option<std::fs::File> = fs::OpenOptions::new()
@@ -916,6 +918,7 @@ fn cmd_run() -> i32 {
     }
     drop(dev);
     params::restore_all();
+    gfrc::restore();
     write_state("{\"engaged\":false,\"exited\":true}");
     logf("fxd 退出：还原完成");
     if switch_to_sf_compat {

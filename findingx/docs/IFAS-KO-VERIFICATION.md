@@ -260,3 +260,16 @@ top-app 的 uclamp / schedtune 下限，release 还原，让二者同向发力�
 - 配置 `EAS_SYNC=1`（默认开）；节点不存在时自动跳过，只记一条日志。
 - 只在 IFAS 模式（`cmd_run`）生效；FAS / sf_compat 模式不叠加。
 - 退出与每次 release 都会写回原值，崩溃残留由下次启动的探测/写入覆盖。
+
+## 14. GfRC 插帧/超分开关代理（4.1.04）
+
+插帧/超分在 GPU 驱动 / 合成器层实现，用户态只能写厂商属性：
+
+- `vendor.gpp.frc.enable`：总开关
+- `gfrc.interp.rate`：插帧倍率
+
+配置 `GFRC_ENABLE=0`（默认关）+ `GFRC_INTERP_RATE=0`（不写倍率）。开启后启动
+写属性、退出按 `gfrc.bak` 还原，不做持续回写——避免与红魔游戏空间的开关互相覆盖。
+
+已知副作用：开启插帧会改变 `dumpsys SurfaceFlinger --latency` 的呈现间隔，
+FAS / sf_compat 的帧时间采样可能把「显示帧率」当成「渲染帧率」，需要重新标定。

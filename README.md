@@ -62,6 +62,8 @@ powershell -File build\build.ps1 -Version 2.2.21 -Code 10076
 | `BUSY_HIGH` / `BUSY_LOW` | 整机 CPU 占用门控（与 PerfDog 同口径） |
 | `LEVEL` / `APP_PROFILES` | IFAS 性能档位（1 性能优先 … 4 明显节能）与按应用覆盖；FAS/sf_compat 档位自动 |
 | `EAS_SYNC` | 1 = IFAS+EAS 联动（engage 提升 top-app uclamp/schedtune，默认开） |
+| `GFRC_ENABLE` | 1 = 启动写 `vendor.gpp.frc.enable=1`（退出还原，默认关；与游戏空间开关可能冲突） |
+| `GFRC_INTERP_RATE` | 插帧倍率（`gfrc.interp.rate`）；0 = 不写 |
 | （无） | SF 通道 4.1.00 起全内核强开，无开关 |
 | `KERNEL_PROFILE` | auto / 6.6 / 6.12 / 6.18（刷入时写入） |
 | `SIDELOAD` | 1 = 开机尝试 insmod 放在 `bin/ifas.ko` 的模块（默认 0） |

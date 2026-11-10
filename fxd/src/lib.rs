@@ -11,6 +11,7 @@ pub mod eas;
 pub mod decide;
 pub mod logging;
 pub mod frame_loop;
+pub mod gfrc;
 pub mod params;
 pub mod sysfs;
 pub mod thermal;
