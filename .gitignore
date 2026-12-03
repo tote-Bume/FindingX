@@ -1,6 +1,16 @@
 fxd/target/
-.reasonix/
+__pycache__/
+*.py[cod]
+fxd-zig/.zig-cache/
+fxd-zig/zig-out/
+xts/.zig-cache/
+xts/zig-out/
+agent/.zig-cache/
+agent/zig-out/
+zig-out/
 .tmp/
+.reasonix/
+build/*.zip
 *.zip
 *.apk
 *.idsig
@@ -10,4 +20,3 @@ archive/xt/*.idsig
 archive/xt/apkxt/build/
 release/CubePayload/
 FindingXS-*/
-findingx/bin/fxd

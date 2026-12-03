@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light" data-contrast="standard" data-motion="standard">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#f6fbff">
+<title>FindingX</title>
+<link rel="stylesheet" href="designsystem.css">
+<link rel="stylesheet" href="new-apk.css">
+<link rel="stylesheet" href="dashboard-compact.css">
+<link rel="stylesheet" href="glassmorphism.css">
+</head>
+<body>
+<header class="appbar">
+  <div class="identity"><img src="fx-theme-avatar.jpg" alt=""><div><strong>FindingX</strong><small>你觉得自己的愚行会有答案吗？</small></div></div>
+  <div class="app-actions"><button id="bDashRefresh" class="icon-button" aria-label="刷新">↻</button><button id="bTopSettings" class="icon-button" aria-label="设置">⋯</button></div>
+</header>
+<main id="content" class="screen">
+  <section id="page-dash" class="page">
+    <div class="hero-card">
+      <div class="hero-copy"><span class="eyebrow">实时状态</span><h1>FindingX</h1><p>系统性能伴侣</p></div>
+      <div class="hero-orb"><strong id="ringVal">—</strong><small id="ringSub">负载</small></div>
+    </div>
+    <div class="status-strip"><span id="sRun" class="status-chip">已停止</span><span id="sEng" class="status-chip">空闲</span><span id="sGate" class="status-chip">正常</span></div>
+    <div class="metric-grid">
+      <article class="metric-card"><strong id="mTemp">—<small>℃</small></strong><span>温度</span></article>
+      <article class="metric-card"><strong id="mFrames">—</strong><span>已投递帧</span></article>
+      <article class="metric-card"><strong id="mEvents">—</strong><span>ioctl 事件</span></article>
+      <article class="metric-card"><strong id="mCeil">—</strong><span>频率上限</span></article>
+    </div>
+  </section>
+  <section id="page-conf" class="page" hidden>
+    <div class="page-heading"><button class="back-button" data-page="dash">‹</button><h1>配置</h1></div>
+    <div class="search-box"><span>⌕</span><input id="inConfSearch" type="search" placeholder="搜索配置项" aria-label="搜索配置项"></div>
+    <div id="confFormHost"></div><p id="confStatus" class="hint"></p>
+  </section>
+  <section id="page-apps" class="page" hidden>
+    <div class="page-heading"><button id="bAppsBack" class="back-button">‹</button><h1>目标应用</h1><b id="appsCount">0</b></div>
+    <div class="search-box"><span>⌕</span><input id="inAppSearch" type="search" placeholder="搜索应用" aria-label="搜索应用"></div>
+    <div id="appsHost"></div>
+  </section>
+  <section id="page-settings" class="page" hidden>
+    <div class="page-heading"><button id="bSettingsBack" class="back-button">‹</button><h1>设置</h1></div>
+    <h2 class="section-title">风扇</h2>
+    <div class="setting-card"><div class="setting-row"><div><strong>风扇控制</strong><small>关闭后交给系统温度曲线</small></div><button class="switch" id="fanToggle" role="switch" aria-checked="false"><i></i></button></div><div class="setting-row"><div><strong>转速档位</strong><small id="fanState">—</small></div><input id="fanLevel" type="range" min="0" max="10" step="1" value="0"></div></div>
+    <button id="bSettingsReset" class="danger-button">恢复默认设置</button>
+  </section>
+  <div id="saveBar" class="save-bar" aria-hidden="true"><span id="saveBarText"></span><button id="bConfDiscard">放弃</button><button id="bConfSave">保存</button></div>
+</main>
+<nav id="navbar" class="bottom-nav" data-style="liquid" aria-label="主导航"><button class="fx-navbtn nav-active" data-page="dash"><span>⌂</span><b>首页</b></button><button class="fx-navbtn" data-page="conf"><span>☷</span><b>配置</b></button></nav>
+<script src="ui.js"></script><script src="app.js"></script>
+</body>
+</html>

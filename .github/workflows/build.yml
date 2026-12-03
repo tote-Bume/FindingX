@@ -1,0 +1,98 @@
+name: build
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mlugg/setup-zig@v1
+        with:
+          version: 0.17.1
+      - name: toolchain identity
+        shell: pwsh
+        run: |
+          zig version
+          python --version
+      - name: Zig tests
+        shell: pwsh
+        working-directory: fxd-zig
+        run: |
+          zig build test -Drelease=true
+      - name: xts tests
+        shell: pwsh
+        working-directory: xts
+        run: zig build test -Drelease=true
+      - name: python syntax
+        run: |
+          python -m py_compile build/pack.py build/pack_webui.py build/check_sh.py
+      - name: shell and configuration checks
+        shell: pwsh
+        run: python build/check_sh.py
+
+  build:
+    needs: test
+    if: github.event_name == 'push'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mlugg/setup-zig@v1
+        with:
+          version: 0.17.1
+      - name: toolchain identity
+        shell: pwsh
+        run: |
+          zig version
+          python --version
+      - name: build & pack
+        shell: pwsh
+        run: |
+          powershell -NoProfile -File build\build.ps1 -Version 0.0.0-ci -Code 99999 -SkipChangelog
+      - name: verify zip
+        shell: pwsh
+        run: |
+          $zip = Get-Item FindingXS-0.0.0-ci-99999.zip -ErrorAction SilentlyContinue
+          if (-not $zip) { throw "FindingXS CI package was not produced" }
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $z = [System.IO.Compression.ZipFile]::OpenRead($zip.FullName)
+          try {
+            Write-Host "entries: $($z.Entries.Count)"
+            if ($z.Entries.Count -lt 14) { throw "entry count too low" }
+            $names = @($z.Entries | ForEach-Object FullName)
+            if ($names | Where-Object { $_ -match '(^|/)\.\.(/|$)' }) { throw "unsafe archive path" }
+            foreach ($entry in $z.Entries) {
+              $stream = $entry.Open()
+              try { $buffer = New-Object byte[] 65536; while ($stream.Read($buffer, 0, $buffer.Length) -gt 0) {} }
+              finally { $stream.Dispose() }
+            }
+            foreach ($need in @("bin/fxd", "bin/xtsd", "bin/fx-agent")) {
+              if (-not ($z.Entries | Where-Object { $_.FullName -eq $need })) { throw "missing $need" }
+            }
+            $propEntry = $z.GetEntry("module.prop")
+            if (-not $propEntry) { throw "missing module.prop" }
+            $reader = New-Object System.IO.StreamReader($propEntry.Open())
+            try { $prop = $reader.ReadToEnd() } finally { $reader.Dispose() }
+            if ($prop -notmatch '(?m)^version=0\.0\.0-ci$' -or $prop -notmatch '(?m)^versionCode=99999$') { throw "module metadata mismatch" }
+          } finally {
+            $z.Dispose()
+          }
+          $hash = (Get-FileHash $zip.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          $manifest = @(
+            "commit=$env:GITHUB_SHA",
+            "zig=$((zig version).Trim())",
+            "python=$((python --version 2>&1).Trim())",
+            "artifact=$($zip.Name)",
+            "bytes=$($zip.Length)",
+            "sha256=$hash"
+          ) -join "`n"
+          [System.IO.File]::WriteAllText("FindingXS-ci-manifest.txt", $manifest + "`n", [System.Text.UTF8Encoding]::new($false))
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FindingXS-ci
+          path: |
+            FindingXS-0.0.0-ci-99999.zip
+            FindingXS-ci-manifest.txt
+          if-no-files-found: error

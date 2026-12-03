@@ -1,0 +1,15 @@
+{
+  "name": "findingx-webui",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc --project tsconfig.json",
+    "build:local": "..\\..\\.tools\\typescript\\package\\lib\\tsc.exe --project tsconfig.json --pretty false",
+    "build:migration": "python ..\\..\\build\\migrate_webui.py",
+    "pack:migration": "python ..\\..\\build\\pack_webui.py --version 0.0.15 --code 15 --out ..\\..\\FindingX-WebUI-0.0.15-15.zip",
+    "test": "node test\\bridge.mjs"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.0"
+  }
+}

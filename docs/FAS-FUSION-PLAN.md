@@ -66,7 +66,7 @@ scaling_min_freq = cpuinfo_max_freq × cpuMin%
 ## 2. 融合后的架构
 
 ```
-fxd (Rust, 单进程)
+fxd-zig (Zig, 单进程)
 ├── sampler    帧时间采样（dumpsys 轮询 + 过滤 + 滑窗统计）
 │             前台包名检测（与 TARGET_APPS 门控）
 ├── thermal    温度折减系数（复用现有 thermal 模块）
@@ -74,11 +74,11 @@ fxd (Rust, 单进程)
 ├── writer     cpufreq 百分比直写（min/max，分簇，备份/还原）
 │             GPU 直写（Adreno kgsl）—— Phase 3
 ├── ifas-legacy  IFAS ioctl 投递（IFAS_MODE=1 时才活跃）
-├── config/rules 配置解析 + 值域校验（rules.rs 已有测试）
+├── config.zig 配置解析 + 值域校验（Zig 单元测试）
 └── state.json   状态输出（4.1.00 起移除 WebUI 后端）
 ```
 
-保留的 Finding X 资产：Rust 工程、rules.rs 校验与测试、WebUI 全套（60 主题/搜索/折叠/环境入口）、watchdog、日志轮转、备份还原、打包守卫、build.ps1。
+保留的 Finding X 资产：Zig 核心守护进程、配置校验与测试、WebUI 全套（60 主题/搜索/折叠/环境入口）、watchdog、日志轮转、备份还原、打包守卫、build.ps1。
 废弃/归档：IFAS ioctl 主通道、`BUSY_HIGH/BUSY_LOW` 门控（FAS 模式下）、`ENABLE_GPU_*`、SF ioctl。
 
 ## 3. 六档百分比表（替换 LEVEL_PARAMS）

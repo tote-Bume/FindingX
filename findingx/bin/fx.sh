@@ -1,54 +1,158 @@
 #!/system/bin/sh
-#
-# Finding X - root shell 控制入口
-#
-# 用法：
-#   sh /data/adb/modules/findingx/bin/fx.sh status    状态（含 state.json）
-#   sh /data/adb/modules/findingx/bin/fx.sh start     启动 fxd（同 service.sh）
-#   sh /data/adb/modules/findingx/bin/fx.sh stop      停止并还原内核参数
-#   sh /data/adb/modules/findingx/bin/fx.sh log       查看日志
-#   sh /data/adb/modules/findingx/bin/fx.sh param     查看/设置 ifas 参数
-#   sh /data/adb/modules/findingx/bin/fx.sh recover   手动还原参数备份
-#   sh /data/adb/modules/findingx/bin/fx.sh version   版本
-#
-
 MODDIR=${0%/*}
 [ -d "$MODDIR" ] || MODDIR=/data/adb/modules/findingx
 DATA=/data/adb/findingx
 LOG="$DATA/log"
 
 die() { echo "错误: $*"; exit 1; }
+pid_is() {
+    [ -n "$1" ] && [ -r "/proc/$1/cmdline" ] || return 1
+    _cmdline=$(tr '\0' ' ' <"/proc/$1/cmdline" 2>/dev/null)
+    case "$_cmdline" in
+        *"$2"*) return 0 ;;
+    esac
+    return 1
+}
+stop_watchdog() {
+    [ -f "$DATA/watchdog.pid" ] || return 0
+    WP=$(cat "$DATA/watchdog.pid" 2>/dev/null)
+    if pid_is "$WP" watchdog.sh; then
+        kill -TERM "$WP" 2>/dev/null
+        i=0
+        while [ $i -lt 5 ] && kill -0 "$WP" 2>/dev/null; do
+            sleep 1
+            i=$((i + 1))
+        done
+        kill -KILL "$WP" 2>/dev/null
+    fi
+    rm -f "$DATA/watchdog.pid"
+}
+
+ensure_watchdog() {
+    [ -x "$MODDIR/bin/watchdog.sh" ] || return 0
+    if pid_is "$(cat "$DATA/watchdog.pid" 2>/dev/null)" watchdog.sh; then
+        return 0
+    fi
+    nohup "$MODDIR/bin/watchdog.sh" >/dev/null 2>&1 &
+}
+
+stop_agent() {
+    [ -f "$DATA/agent.pid" ] || return 0
+    AP=$(cat "$DATA/agent.pid" 2>/dev/null)
+    if pid_is "$AP" fx-agent; then
+        : > "$DATA/agent.stop"
+        i=0
+        while [ $i -lt 5 ] && kill -0 "$AP" 2>/dev/null; do
+            sleep 1
+            i=$((i + 1))
+        done
+        kill -TERM "$AP" 2>/dev/null
+        sleep 1
+        kill -KILL "$AP" 2>/dev/null
+    fi
+    rm -f "$DATA/agent.pid" "$DATA/agent.stop"
+}
+
+stop_xtsd() {
+    [ -d /data/adb/modules/xts ] && return 0
+    [ -x "$MODDIR/bin/xtsd" ] || return 0
+    [ -f /data/adb/xts/xtsd.pid ] || return 0
+    XP=$(cat /data/adb/xts/xtsd.pid 2>/dev/null)
+    if pid_is "$XP" xtsd; then
+        if ! "$MODDIR/bin/xtsd" stop >/dev/null 2>&1; then
+            i=0
+            while [ $i -lt 12 ] && kill -0 "$XP" 2>/dev/null; do
+                sleep 1
+                i=$((i + 1))
+            done
+            kill -TERM "$XP" 2>/dev/null
+            sleep 1
+            kill -KILL "$XP" 2>/dev/null
+        fi
+    fi
+    rm -f /data/adb/xts/xtsd.pid
+}
+
+start_xtsd_agent() {
+    mkdir -p "$LOG"
+    THREAD_DAEMON=$(grep -m1 '^THREAD_DAEMON=' "$DATA/findingx.conf" 2>/dev/null | cut -d= -f2-)
+    [ -z "$THREAD_DAEMON" ] && THREAD_DAEMON=1
+    if [ "$THREAD_DAEMON" = "1" ] && [ -x "$MODDIR/bin/xtsd" ] && [ ! -d /data/adb/modules/xts ]; then
+        mkdir -p /data/adb/xts/log
+        [ -f /data/adb/xts/xts.conf ] || cp "$MODDIR/config/xts.conf" /data/adb/xts/xts.conf 2>/dev/null
+        XP=$(cat /data/adb/xts/xtsd.pid 2>/dev/null)
+        if ! pid_is "$XP" xtsd; then
+            nohup "$MODDIR/bin/xtsd" run >>/data/adb/xts/log/xtsd.log 2>&1 &
+            echo $! > /data/adb/xts/xtsd.pid
+        fi
+    fi
+    AGENT_ENABLE=$(grep -m1 '^AGENT_ENABLE=' "$DATA/findingx.conf" 2>/dev/null | cut -d= -f2-)
+    [ -z "$AGENT_ENABLE" ] && AGENT_ENABLE=1
+    if [ "$AGENT_ENABLE" = "1" ] && [ -x "$MODDIR/bin/fx-agent" ]; then
+        AP=$(cat "$DATA/agent.pid" 2>/dev/null)
+        if ! pid_is "$AP" fx-agent; then
+            rm -f "$DATA/agent.stop"
+            nohup "$MODDIR/bin/fx-agent" run >>"$LOG/agent.log" 2>&1 &
+            echo $! > "$DATA/agent.pid"
+        fi
+    fi
+}
 
 cmd_status() {
+    echo "===== fxd ====="
     "$MODDIR/bin/fxd" status
+    if [ -x "$MODDIR/bin/xtsd" ]; then
+        echo "===== xtsd ====="
+        "$MODDIR/bin/xtsd" status
+    fi
+    if [ -x "$MODDIR/bin/fx-agent" ]; then
+        echo "===== agent ====="
+        "$MODDIR/bin/fx-agent" status
+    fi
 }
 
 cmd_start() {
+    NEED=0
     if [ -f "$DATA/fxd.pid" ]; then
         PID=$(cat "$DATA/fxd.pid" 2>/dev/null)
-        if [ -n "$PID" ] && kill -0 "$PID" 2>/dev/null; then
-            echo "fxd 已在运行 pid=$PID"
-            exit 0
+        if pid_is "$PID" fxd; then
+            :
+        else
+            rm -f "$DATA/fxd.pid"
+            NEED=1
         fi
-        rm -f "$DATA/fxd.pid"
-    fi
-    nohup "$MODDIR/bin/fxd" run >/dev/null 2>&1 &
-    PID=$!
-    echo "$PID" > "$DATA/fxd.pid"
-    sleep 1
-    if kill -0 "$PID" 2>/dev/null; then
-        echo "fxd 已启动 pid=$PID"
     else
-        echo "启动失败，查看 $LOG/fxd.log"
-        exit 1
+        NEED=1
+    fi
+    if [ "$NEED" = "1" ]; then
+        sh "$MODDIR/service.sh" >/dev/null 2>&1
+    else
+        ensure_watchdog
+        start_xtsd_agent
+    fi
+    PID=$(cat "$DATA/fxd.pid" 2>/dev/null)
+    if pid_is "$PID" fxd; then
+        echo "fxd 运行中 pid=$PID"
+    else
+        echo "fxd 未启动（ENABLED=0 或缺少 fxd），见 $LOG/fx.log"
     fi
 }
 
 cmd_stop() {
-    [ -f "$DATA/fxd.pid" ] || die "没有 pidfile（fxd 未运行？）"
+    stop_watchdog
+    stop_agent
+    stop_xtsd
+    if [ ! -f "$DATA/fxd.pid" ]; then
+        echo "fxd 未运行"
+        exit 0
+    fi
     PID=$(cat "$DATA/fxd.pid" 2>/dev/null)
-    [ -n "$PID" ] || die "pidfile 为空"
-    kill -TERM "$PID" 2>/dev/null || die "进程不存在：$PID"
+    if ! pid_is "$PID" fxd; then
+        rm -f "$DATA/fxd.pid"
+        echo "fxd 未运行（已清理陈旧 pidfile：$PID）"
+        exit 0
+    fi
+    kill -TERM "$PID" 2>/dev/null || die "无法终止进程：$PID"
     i=0
     while [ $i -lt 10 ] && kill -0 "$PID" 2>/dev/null; do
         sleep 1
@@ -65,6 +169,14 @@ cmd_log() {
         echo "===== $f（末 60 行）====="
         tail -n 60 "$LOG/$f"
     done
+    if [ -f /data/adb/xts/log/xtsd.log ]; then
+        echo "===== xtsd.log（末 60 行）====="
+        tail -n 60 /data/adb/xts/log/xtsd.log
+    fi
+    if [ -f "$LOG/agent.log" ]; then
+        echo "===== agent.log（末 60 行）====="
+        tail -n 60 "$LOG/agent.log"
+    fi
 }
 
 cmd_param() {
@@ -95,6 +207,8 @@ recover) cmd_recover ;;
 version)
     grep -E '^(version|versionCode)=' "$MODDIR/module.prop"
     "$MODDIR/bin/fxd" version
+    [ -x "$MODDIR/bin/xtsd" ] && "$MODDIR/bin/xtsd" version
+    [ -x "$MODDIR/bin/fx-agent" ] && "$MODDIR/bin/fx-agent" version
     ;;
 "") die "用法：fx.sh status|start|stop|log|param|recover|version" ;;
 *) die "未知命令：$1" ;;
