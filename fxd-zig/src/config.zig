@@ -4,20 +4,13 @@ pub const max_apps = 8;
 pub const max_profiles = 16;
 pub const max_stages = 8;
 pub const max_ident_len = 64;
-pub const max_list_items = 16;
 pub const max_fps_tiers = 8;
 pub const max_profile_len = 16;
 pub const default_ident: u64 = 0x5858585858585858;
 
 pub const Stage = struct { temp: i32, pct: i32 };
-pub const Scene = enum { game, browse, idle };
 pub const AppLevel = struct { buf: [max_ident_len]u8, len: u8, level: u8 };
 pub const AppProfile = struct { buf: [max_ident_len]u8, len: u8, profile: [max_profile_len]u8, profile_len: u8 };
-pub const StringList = struct {
-    items: [max_list_items][max_ident_len]u8 = undefined,
-    lens: [max_list_items]u8 = undefined,
-    len: u8 = 0,
-};
 pub const AppFps = struct {
     pkg: [max_ident_len]u8 = undefined,
     pkg_len: u8 = 0,
@@ -59,23 +52,8 @@ pub const Config = struct {
     sf_jank_l1: u8 = 20,
     sf_jank_l2: u8 = 30,
     sf_match_count: u8 = 8,
-    gpu_guard: bool = true,
-    gpu_cv_threshold: u16 = 35,
-    gpu_busy_high: u8 = 70,
-    gpu_boost_min_pct: u8 = 60,
-    gpu_damp_max_pct: u8 = 85,
-    gpu_hold_ms: u64 = 30_000,
-    gpu_confirm: u8 = 8,
     kernel_profile: [16]u8 = .{ 'a', 'u', 't', 'o', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
     kernel_profile_len: u8 = 4,
-    scene_auto: bool = true,
-    scene_game_pkgs: StringList = .{},
-    scene_browse_pkgs: StringList = .{},
-    touch_boost: bool = true,
-    tb_window_ms: u16 = 200,
-    tb_min_events: u16 = 10,
-    tb_hold_ms: u32 = 1000,
-    tb_boost_pct: u8 = 85,
     fps_margin: u8 = 3,
     heavy_frame_threshold_ms: u16 = 150,
     loading_guard_frames: u8 = 5,
@@ -121,28 +99,11 @@ pub fn parse(text: []const u8) Config {
         } else if (std.mem.eql(u8, k, "LEVEL")) {
             c.level = std.fmt.parseInt(u8, v, 10) catch 2;
             c.level = @min(@max(c.level, 1), 4);
-        } else if (std.mem.eql(u8, k, "PROFILE")) setProfile(&c, v) else if (std.mem.eql(u8, k, "FPS_MARGIN")) c.fps_margin = clampInt(u8, v, 3, 0, 20) else if (std.mem.eql(u8, k, "HEAVY_FRAME_THRESHOLD_MS")) c.heavy_frame_threshold_ms = clampInt(u16, v, 150, 50, 1000) else if (std.mem.eql(u8, k, "LOADING_GUARD_FRAMES")) c.loading_guard_frames = clampInt(u8, v, 5, 1, 120) else if (std.mem.eql(u8, k, "FAST_DECAY_FRAME_THRESHOLD")) c.fast_decay_frame_threshold = clampInt(u16, v, 75, 10, 1000) else if (std.mem.eql(u8, k, "FAST_DECAY_PERF_THRESHOLD")) c.fast_decay_perf_threshold = clampInt(u8, v, 70, 1, 100) else if (std.mem.eql(u8, k, "SF_COMPAT")) c.sf_compat = parseSfCompat(v) else if (std.mem.eql(u8, k, "SF_JANK_RATIO_L0")) c.sf_jank_l0 = clampInt(u8, v, 10, 0, 100) else if (std.mem.eql(u8, k, "SF_JANK_RATIO_L1")) c.sf_jank_l1 = clampInt(u8, v, 20, 0, 100) else if (std.mem.eql(u8, k, "SF_JANK_RATIO_L2")) c.sf_jank_l2 = clampInt(u8, v, 30, 0, 100) else if (std.mem.eql(u8, k, "SF_MATCH_COUNT")) c.sf_match_count = clampInt(u8, v, 8, 2, 60) else if (std.mem.eql(u8, k, "GPU_GUARD")) c.gpu_guard = parseBool(v) else if (std.mem.eql(u8, k, "GPU_CV_THRESHOLD")) c.gpu_cv_threshold = clampInt(u16, v, 35, 5, 200) else if (std.mem.eql(u8, k, "GPU_BUSY_HIGH")) c.gpu_busy_high = clampInt(u8, v, 70, 20, 100) else if (std.mem.eql(u8, k, "GPU_BOOST_MIN_PCT")) c.gpu_boost_min_pct = clampInt(u8, v, 60, 10, 100) else if (std.mem.eql(u8, k, "GPU_DAMP_MAX_PCT")) c.gpu_damp_max_pct = clampInt(u8, v, 85, 20, 100) else if (std.mem.eql(u8, k, "GPU_HOLD_MS")) c.gpu_hold_ms = clampInt(u64, v, 30_000, 1000, 300_000) else if (std.mem.eql(u8, k, "GPU_CONFIRM")) c.gpu_confirm = clampInt(u8, v, 8, 1, 64) else if (std.mem.eql(u8, k, "KERNEL_PROFILE")) setKernelProfile(&c, v) else if (std.mem.eql(u8, k, "SCENE_AUTO")) c.scene_auto = parseBool(v) else if (std.mem.eql(u8, k, "SCENE_GAME_PKGS")) parseStringList(&c.scene_game_pkgs, v) else if (std.mem.eql(u8, k, "SCENE_BROWSE_PKGS")) parseStringList(&c.scene_browse_pkgs, v) else if (std.mem.eql(u8, k, "TOUCH_BOOST")) c.touch_boost = parseBool(v) else if (std.mem.eql(u8, k, "TB_WINDOW_MS")) c.tb_window_ms = clampInt(u16, v, 200, 50, 2000) else if (std.mem.eql(u8, k, "TB_MIN_EVENTS")) c.tb_min_events = clampInt(u16, v, 10, 1, 10_000) else if (std.mem.eql(u8, k, "TB_HOLD_MS")) c.tb_hold_ms = clampInt(u32, v, 1000, 100, 30_000) else if (std.mem.eql(u8, k, "TB_BOOST_PCT")) c.tb_boost_pct = clampInt(u8, v, 85, 30, 100) else if (std.mem.eql(u8, k, "APP_PROFILE")) parseNamedProfiles(&c, v) else if (std.mem.eql(u8, k, "APP_TARGET_FPS")) parseAppFps(&c, v) else if (std.mem.eql(u8, k, "TEMP_STAGES")) parseStages(&c, v) else if (std.mem.eql(u8, k, "TARGET_APPS")) parseApps(&c, v) else if (std.mem.eql(u8, k, "APP_PROFILES")) parseProfiles(&c, v);
+        } else if (std.mem.eql(u8, k, "PROFILE")) setProfile(&c, v) else if (std.mem.eql(u8, k, "FPS_MARGIN")) c.fps_margin = clampInt(u8, v, 3, 0, 20) else if (std.mem.eql(u8, k, "HEAVY_FRAME_THRESHOLD_MS")) c.heavy_frame_threshold_ms = clampInt(u16, v, 150, 50, 1000) else if (std.mem.eql(u8, k, "LOADING_GUARD_FRAMES")) c.loading_guard_frames = clampInt(u8, v, 5, 1, 120) else if (std.mem.eql(u8, k, "FAST_DECAY_FRAME_THRESHOLD")) c.fast_decay_frame_threshold = clampInt(u16, v, 75, 10, 1000) else if (std.mem.eql(u8, k, "FAST_DECAY_PERF_THRESHOLD")) c.fast_decay_perf_threshold = clampInt(u8, v, 70, 1, 100) else if (std.mem.eql(u8, k, "SF_COMPAT")) c.sf_compat = parseSfCompat(v) else if (std.mem.eql(u8, k, "SF_JANK_RATIO_L0")) c.sf_jank_l0 = clampInt(u8, v, 10, 0, 100) else if (std.mem.eql(u8, k, "SF_JANK_RATIO_L1")) c.sf_jank_l1 = clampInt(u8, v, 20, 0, 100) else if (std.mem.eql(u8, k, "SF_JANK_RATIO_L2")) c.sf_jank_l2 = clampInt(u8, v, 30, 0, 100) else if (std.mem.eql(u8, k, "SF_MATCH_COUNT")) c.sf_match_count = clampInt(u8, v, 8, 2, 60) else if (std.mem.eql(u8, k, "KERNEL_PROFILE")) setKernelProfile(&c, v) else if (std.mem.eql(u8, k, "APP_PROFILE")) parseNamedProfiles(&c, v) else if (std.mem.eql(u8, k, "APP_TARGET_FPS")) parseAppFps(&c, v) else if (std.mem.eql(u8, k, "TEMP_STAGES")) parseStages(&c, v) else if (std.mem.eql(u8, k, "TARGET_APPS")) parseApps(&c, v) else if (std.mem.eql(u8, k, "APP_PROFILES")) parseProfiles(&c, v);
     }
     if (c.temp_resume >= c.temp_limit and c.temp_limit > 0)
         c.temp_resume = if (c.temp_limit - 8 > 30) c.temp_limit - 8 else 30;
     return c;
-}
-
-pub fn applyOverride(base: Config, text: []const u8) Config {
-    var merged = base;
-    var it = std.mem.tokenizeScalar(u8, text, '\n');
-    while (it.next()) |raw| {
-        const line = std.mem.trim(u8, raw, " \t\r");
-        if (line.len == 0 or line[0] == '#') continue;
-        const eq = std.mem.indexOfScalar(u8, line, '=') orelse continue;
-        const key = std.mem.trim(u8, line[0..eq], " \t");
-        const value = std.mem.trim(u8, line[eq + 1 ..], " \t");
-        var one_buf: [128]u8 = undefined;
-        const one = std.fmt.bufPrint(&one_buf, "{s}={s}\n", .{ key, value }) catch continue;
-        const parsed = parse(one);
-        if (std.mem.eql(u8, key, "PROFILE")) setProfile(&merged, value) else if (std.mem.eql(u8, key, "LEVEL")) merged.level = parsed.level else if (std.mem.eql(u8, key, "TARGET_FPS")) merged.target_fps = parsed.target_fps else if (std.mem.eql(u8, key, "ENABLE_GPU_POLICY")) merged.enable_gpu_policy = parsed.enable_gpu_policy else if (std.mem.eql(u8, key, "ENABLE_GPU_EVENTS")) merged.enable_gpu_events = parsed.enable_gpu_events else if (std.mem.eql(u8, key, "GPU_GUARD")) merged.gpu_guard = parsed.gpu_guard else if (std.mem.eql(u8, key, "SCENE_AUTO")) merged.scene_auto = parsed.scene_auto else if (std.mem.eql(u8, key, "TOUCH_BOOST")) merged.touch_boost = parsed.touch_boost else if (std.mem.eql(u8, key, "SF_COMPAT")) merged.sf_compat = parsed.sf_compat;
-    }
-    return merged;
 }
 
 fn clampInt(comptime T: type, raw: []const u8, default: T, min: T, max: T) T {
@@ -172,17 +133,6 @@ fn setKernelProfile(c: *Config, raw: []const u8) void {
     const n = @min(raw.len, c.kernel_profile.len);
     @memcpy(c.kernel_profile[0..n], raw[0..n]);
     c.kernel_profile_len = @intCast(n);
-}
-
-fn parseStringList(list: *StringList, raw: []const u8) void {
-    list.len = 0;
-    var it = std.mem.tokenizeAny(u8, raw, " ,");
-    while (it.next()) |part| {
-        if (list.len == max_list_items or part.len > max_ident_len) break;
-        @memcpy(list.items[list.len][0..part.len], part);
-        list.lens[list.len] = @intCast(part.len);
-        list.len += 1;
-    }
 }
 
 fn parseNamedProfiles(c: *Config, raw: []const u8) void {
@@ -286,17 +236,6 @@ pub fn appLevel(c: *const Config, pkg: []const u8) u8 {
     return effectiveLevel(c, pkg);
 }
 
-pub fn sceneForPackage(c: *const Config, pkg: []const u8) Scene {
-    if (!c.scene_auto or pkg.len == 0) return .idle;
-    for (c.scene_game_pkgs.items[0..c.scene_game_pkgs.len], 0..) |item, i| {
-        if (std.mem.eql(u8, item[0..c.scene_game_pkgs.lens[i]], pkg)) return .game;
-    }
-    for (c.scene_browse_pkgs.items[0..c.scene_browse_pkgs.len], 0..) |item, i| {
-        if (std.mem.eql(u8, item[0..c.scene_browse_pkgs.lens[i]], pkg)) return .browse;
-    }
-    return .idle;
-}
-
 pub fn effectiveLevel(c: *const Config, pkg: []const u8) u8 {
     if (pkg.len > 0) {
         for (c.named_profiles[0..c.named_profile_n]) |p| {
@@ -306,11 +245,7 @@ pub fn effectiveLevel(c: *const Config, pkg: []const u8) u8 {
             if (std.mem.eql(u8, p.buf[0..p.len], pkg)) return p.level;
         }
     }
-    return switch (sceneForPackage(c, pkg)) {
-        .game => 4,
-        .browse => 2,
-        .idle => c.level,
-    };
+    return c.level;
 }
 
 fn profileLevel(profile: []const u8) u8 {
@@ -336,18 +271,12 @@ test "temperature resume remains below limit" {
     try std.testing.expectEqual(@as(i32, 52), c.temp_resume);
 }
 
-test "production config keys are parsed and bounded" {
+test "core config keys are parsed and bounded" {
     const c = parse(
         \\SIDELOAD=1
         \\FPS_TIERS=60,90,120,300
         \\SF_COMPAT=auto
         \\SF_MATCH_COUNT=99
-        \\GPU_GUARD=0
-        \\GPU_HOLD_MS=5
-        \\SCENE_AUTO=0
-        \\SCENE_GAME_PKGS=com.game.one,com.game.two
-        \\TOUCH_BOOST=0
-        \\TB_BOOST_PCT=101
         \\FPS_MARGIN=30
         \\APP_PROFILE=com.game.one:gaming
         \\PROFILE=gaming
@@ -357,26 +286,9 @@ test "production config keys are parsed and bounded" {
     try std.testing.expectEqual(@as(u8, 3), c.fps_tier_n);
     try std.testing.expectEqual(@as(u8, 2), c.sf_compat);
     try std.testing.expectEqual(@as(u8, 60), c.sf_match_count);
-    try std.testing.expect(!c.gpu_guard);
-    try std.testing.expectEqual(@as(u64, 1000), c.gpu_hold_ms);
-    try std.testing.expect(!c.scene_auto);
-    try std.testing.expectEqual(@as(u8, 2), c.scene_game_pkgs.len);
-    try std.testing.expect(!c.touch_boost);
-    try std.testing.expectEqual(@as(u8, 100), c.tb_boost_pct);
     try std.testing.expectEqual(@as(u8, 20), c.fps_margin);
     try std.testing.expectEqual(@as(u8, 1), c.named_profile_n);
     try std.testing.expectEqual(@as(u8, 1), c.app_fps_n);
     try std.testing.expectEqual(@as(u8, 3), c.app_fps[0].tier_len);
     try std.testing.expectEqualStrings("gaming", c.profile[0..c.profile_len]);
-}
-
-test "scene package lists select effective levels" {
-    const c = parse("SCENE_AUTO=1\nSCENE_GAME_PKGS=com.game\nSCENE_BROWSE_PKGS=com.browser\n");
-    try std.testing.expectEqual(Scene.game, sceneForPackage(&c, "com.game"));
-    try std.testing.expectEqual(Scene.browse, sceneForPackage(&c, "com.browser"));
-    try std.testing.expectEqual(@as(u8, 4), effectiveLevel(&c, "com.game"));
-    try std.testing.expectEqual(@as(u8, 2), effectiveLevel(&c, "com.browser"));
-    try std.testing.expectEqual(Scene.idle, sceneForPackage(&c, "com.other"));
-    const disabled = parse("SCENE_AUTO=0\nSCENE_GAME_PKGS=com.game\n");
-    try std.testing.expectEqual(Scene.idle, sceneForPackage(&disabled, "com.game"));
 }

@@ -219,7 +219,7 @@
     // 失败后 30 秒内不再自动重试，避免每次切页都触发一轮必然失败的写盘。
     if (prev === "conf" && name !== "conf" && formMain
         && Date.now() >= confSaveFailUntil
-        && (formMain.totalDirty > 0 || (formSf && formSf.dirtyCount > 0))) {
+        && formMain.totalDirty > 0) {
       saveConf(true).catch(() => { /* 失败已在 saveConf 内提示 */ });
     }
   }
@@ -469,7 +469,7 @@
     {
       title: "引擎", items: [
         { key: "ENABLED", type: "toggle", label: "启用 IFAS 引擎",
-          desc: "关闭后只运行 SF 引擎，service.sh 不拉起 fxd" },
+          desc: "关闭后停止 FindingX 帧调度" },
         { key: "TARGET_FPS", type: "number", label: "目标帧率", desc: "事件节奏基准", min: 24, max: 240, step: 1, unit: "fps" },
         { key: "SAMPLE_MS", type: "number", label: "采样周期", desc: "越小越及时，也越费电", min: 4, max: 100, step: 1, unit: "ms" },
         { key: "LEVEL", type: "number", label: "性能档位", desc: "1 性能优先 / 2 均衡 / 3 轻度节能 / 4 明显节能；应用页可单独覆盖", min: 1, max: 4, step: 1 },
@@ -571,27 +571,12 @@
     },
   ];
 
-  const SF_SCHEMA: ConfGroup[] = [
-    {
-      title: "SF 引擎", items: [
-        { key: "SF_ENABLED", type: "toggle", label: "启用 SF 引擎", desc: "关闭后开机不写任何 debug.sf.* 属性" },
-        { key: "SF_GL_BACKPRESSURE", type: "toggle", label: "合成背压", desc: "把集中丢帧摊平为均匀轻微延迟（低风险）" },
-        { key: "SF_PREDICTIVE_BACKPRESSURE", type: "toggle", label: "预测式背压", desc: "提前一帧预判，效果优于普通背压（Android 13+）" },
-        { key: "SF_LAYER_CACHING", type: "toggle", label: "图层缓存", desc: "缓存未变化图层，减少每帧重复合成开销" },
-        { key: "SF_FRAME_RATE_OVERRIDE", type: "toggle", label: "帧率覆盖", desc: "让 SF 按内容决定帧率（中风险，默认开）" },
-        { key: "SF_FRAME_RATE_MULTIPLE_THRESHOLD", type: "number", label: "帧率倍数阈值", desc: "仅在上项开启时生效，0 = 不设", min: 0, max: 100, step: 1 },
-        { key: "SF_IDLE_TIMER_MS", type: "number", label: "空闲计时", desc: "0 = 系统默认", min: 0, max: 10000, step: 100, unit: "ms" },
-        { key: "SF_LATCH_UNSIGNALED", type: "toggle", label: "不等 vsync 提交", desc: "降低约一帧延迟，可能撕裂（中高风险）" },
-      ],
-    },
-  ];
-
-  let confText = { main: "", sf: "" };
+  let confText = { main: "" };
   let koParams: Record<string, number> = {};   // /sys/module/ifas/parameters 的实时值
-  let formMain: ReturnType<FxApi["configForm"]> | null = null, formSf: ReturnType<FxApi["configForm"]> | null = null;
+  let formMain: ReturnType<FxApi["configForm"]> | null = null;
 
   function dirtyTotal(): number {
-    return (formMain ? formMain.totalDirty : 0) + (formSf ? formSf.dirtyCount : 0);
+    return formMain ? formMain.totalDirty : 0;
   }
 
   function updateSaveBar(): void {
@@ -613,10 +598,6 @@
       onChange: updateSaveBar,
       onOpenApps: () => showPage("apps"),
     });
-    formSf = FX.configForm({
-      text: confText.sf, schema: SF_SCHEMA,
-      onChange: updateSaveBar,
-    });
     const wrap = document.createElement("div");
     wrap.appendChild(formMain.el);
     if (Object.keys(koParams).length) {
@@ -626,7 +607,6 @@
       note.textContent = "直接读写 /sys/module/ifas/parameters/：改动立即生效，并保存到 /data/adb/findingx/kernel_params.conf，开机由守护重新应用。";
       wrap.appendChild(note);
     }
-    wrap.appendChild(formSf.el);
     host.appendChild(wrap);
     updateSaveBar();
   }
@@ -641,11 +621,9 @@
     // 原来 read_main/read_sf/params 三次调用会把切到配置页的动作拖慢数百毫秒。
     const j = await call("all");
     const main = FX.b64decode(j.main);
-    const sf = FX.b64decode(j.sf);
     const params = j.params || {};
     if (seq !== confLoadSeq) return;   // 已有更新的加载请求，丢弃本次
     confText.main = main;
-    confText.sf = sf;
     koParams = params;
     buildForms();
     updateAppsButton();   // 表单重建后同步「已选 N 个应用」
@@ -660,11 +638,10 @@
 
   /** 保存：配置走文件，内核参数逐个写 sysfs（顺序写，失败单独报告） */
   async function saveConf(silent?: boolean): Promise<void> {
-    if (!formMain && !formSf) return;
+    if (!formMain) return;
     const mainKeys = formMain ? Array.from(formMain.dirtyKeys) : [];
-    const sfKeys = formSf ? Array.from(formSf.dirtyKeys) : [];
     const paramChanges = formMain ? formMain.paramChanges() : [];
-    if (!mainKeys.length && !sfKeys.length && !paramChanges.length) {
+    if (!mainKeys.length && !paramChanges.length) {
       if (!silent) FX.toast("没有改动");
       return;
     }
@@ -692,7 +669,7 @@
           const want = String(form.value(k) ?? "");
           try {
             const r = await call("set_conf",
-              action === "save_main" ? "findingx.conf" : "sf.conf", k, want);
+              "findingx.conf", k, want);
             if (String(r.value).trim() !== want.trim()) {
               throw new Error("回读不一致：" + r.value);
             }
@@ -704,7 +681,6 @@
     }
 
     await writeWhole("save_main", formMain, formMain ? formMain.dirtyKeys : new Set(), mainKeys);
-    await writeWhole("save_sf", formSf, formSf ? formSf.dirtyKeys : new Set(), sfKeys);
 
     /* 内核参数：一次 param_set_many 写完（35 项 ≈ 700 字节） */
     if (paramChanges.length) {
@@ -919,7 +895,7 @@
 
   $("bAppsBack").addEventListener("click", () => {
     // 只有配置页真的加载过才保留表单；否则从应用页返回会是一片空白
-    keepConfForm = !!(formMain || formSf);
+    keepConfForm = !!formMain;
     showPage("conf");
     updateAppsButton();
   });

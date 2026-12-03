@@ -119,10 +119,6 @@ if [ "$AGENT_ENABLE" = "1" ] && [ -x "$MODDIR/bin/fx-agent" ]; then
     fi
 fi
 
-if [ -x "$MODDIR/bin/sf-cpuset.sh" ]; then
-    nohup "$MODDIR/bin/sf-cpuset.sh" >/dev/null 2>&1 &
-fi
-
 if [ -x "$MODDIR/bin/watchdog.sh" ]; then
     WOLD=$(cat "$DATA/watchdog.pid" 2>/dev/null)
     if pid_is "$WOLD" watchdog.sh; then

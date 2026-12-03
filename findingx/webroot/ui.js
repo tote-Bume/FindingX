@@ -1,5 +1,18 @@
+/*
+ * Finding X — :core:ui（TypeScript 7.0 迁移自 webroot/ui.js）
+ *
+ * 职责边界不变：
+ *   - 设置持久化与主题应用（主题 / 动效 / 对比度 / 壁纸 / 底栏 / 头像）
+ *   - 通用组件的行为部分（菜单、对话框、折叠面板、状态视图、Toast）
+ *   - 无障碍辅助（aria 批量设置、键盘激活）
+ *   - i18n（zh / en）与 b64 传输工具
+ * 页面逻辑（仪表盘轮询、配置读写）在 app.ts。
+ *
+ * 编译目标：经典脚本（IIFE），产物直接替换 webroot/ui.js。
+ */
 "use strict";
 (function (global) {
+    /* ============ i18n ============ */
     const STRINGS = {
         zh: {
             "app.title": "Finding X",
@@ -18,9 +31,9 @@
             "chart.events": "事件速率", "chart.max": "最大", "chart.min": "最小",
             "chart.avg": "平均", "chart.std": "标准差", "chart.refresh": "刷新",
             "chart.stale": "本页数据来自 state.json，仅保留当前值；趋势需守护侧累积",
-            "conf.main": "IFAS 引擎", "conf.sf": "SF 引擎",
+            "conf.main": "IFAS 引擎",
             "conf.form": "表单", "conf.raw": "源码", "conf.discard": "放弃",
-            "conf.reload": "重新加载", "conf.sfHint": "保存后需重启设备生效",
+            "conf.reload": "重新加载",
             "conf.mainHint": "守护 5s 内热加载",
             "log.type": "日志类型", "log.refresh": "刷新", "log.empty": "暂无日志",
             "settings.title": "设置", "settings.appearance": "外观",
@@ -70,9 +83,9 @@
             "chart.events": "Event rate", "chart.max": "Max", "chart.min": "Min",
             "chart.avg": "Avg", "chart.std": "Std dev", "chart.refresh": "Refresh",
             "chart.stale": "Data comes from state.json (current values only); trends need daemon-side history",
-            "conf.main": "IFAS engine", "conf.sf": "SF engine",
+            "conf.main": "IFAS engine",
             "conf.form": "Form", "conf.raw": "Source", "conf.discard": "Discard",
-            "conf.reload": "Reload", "conf.sfHint": "Requires a reboot to take effect",
+            "conf.reload": "Reload",
             "conf.mainHint": "Hot-reloaded within 5s",
             "log.type": "Log source", "log.refresh": "Refresh", "log.empty": "No logs yet",
             "settings.title": "Settings", "settings.appearance": "Appearance",
@@ -124,6 +137,7 @@
             el.setAttribute("aria-label", t(el.getAttribute("data-i18n-aria")));
         });
     }
+    /* ============ 设置 ============ */
     const SET_KEY = "fx.settings.v1";
     const DEFAULTS = {
         theme: "auto", motion: "standard", contrast: "standard",
@@ -137,7 +151,7 @@
             if (raw)
                 return Object.assign({}, DEFAULTS, JSON.parse(raw));
         }
-        catch (e) { }
+        catch (e) { /* 隐私模式 / 配额满 */ }
         return Object.assign({}, DEFAULTS);
     }
     function saveSettings(s) {
@@ -176,12 +190,14 @@
             return false;
         }
     }
+    /* ============ 主题 ============ */
     function prefersDark() {
         return !!(window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
     }
     function resolvedTheme(s) {
         return s.theme === "auto" ? (prefersDark() ? "dark" : "light") : s.theme;
     }
+    /** 圆形揭示：以触发元素为圆心，旧底色盖住 → 切主题 → 扩散消失 */
     function revealSwap(applyFn, originEl) {
         const reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
         if (reduced || !originEl) {
@@ -216,6 +232,7 @@
         else
             apply();
     }
+    /* ============ 壁纸：亮度自适应 + 4.5:1 ============ */
     function imageLuminance(img) {
         const c = document.createElement("canvas");
         c.width = 32;
@@ -238,6 +255,7 @@
         const [hi, lo] = a > b ? [a, b] : [b, a];
         return (hi + 0.05) / (lo + 0.05);
     }
+    /** 亮壁纸用深字、暗壁纸用浅字；浅字时自动加深遮罩直到 ≥4.5:1 */
     function wallpaperAdapt(img, auto) {
         const root = document.documentElement;
         const wall = relLum(imageLuminance(img));
@@ -309,6 +327,7 @@
         };
         input.click();
     }
+    /* ============ 底栏 ============ */
     const NAV_ICONS = {
         rounded: {
             dash: "M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2Zm0 18a8 8 0 1 1 8-8 8 8 0 0 1-8 8Zm0-13a5 5 0 1 0 5 5 5 5 0 0 0-5-5Zm0 8a3 3 0 1 1 3-3 3 3 0 0 1-3 3Z",
@@ -350,9 +369,13 @@
         document.querySelectorAll("[data-navicons]").forEach((el) => {
             el.setAttribute("aria-pressed", String(el.getAttribute("data-navicons") === s.navIcons));
         });
+        // 侧栏风格需要给内容让出横向空间，用 body 属性驱动 CSS
         document.body.setAttribute("data-navbar-style", s.navbarStyle);
+        // 切换风格后布局会变，等一帧再量高度
         requestAnimationFrame(syncNavbarHeight);
     }
+    /** 实测底栏高度写入 CSS 变量，供 body 底部留白使用。
+     *  不同风格（pill / drawer / rail 等）高度差别很大，写死数值必然遮住内容。 */
     function syncNavbarHeight() {
         const nav = document.querySelector(".fx-navbar");
         if (!nav)
@@ -365,9 +388,11 @@
         const nav = document.querySelector(".fx-navbar");
         if (!nav)
             return;
+        // 只按「可见的」沉浸页判断：hidden 的 section 仍在 DOM 里
         const immersive = !!document.querySelector("[data-immersive='true']:not([hidden])");
         nav.classList.toggle("fx-hidden", immersive);
     }
+    /* ============ Toast ============ */
     let toastEl = null;
     let toastTimer = undefined;
     function toast(msg, ms) {
@@ -383,6 +408,7 @@
         clearTimeout(toastTimer);
         toastTimer = window.setTimeout(() => toastEl?.classList.remove("fx-show"), ms || 1800);
     }
+    /* ============ 对话框 ============ */
     function dialog(opts) {
         return new Promise((resolve) => {
             const scrim = document.createElement("div");
@@ -433,7 +459,17 @@
         });
     }
     const confirmDialog = (o) => dialog(Object.assign({ cancel: null }, o));
+    /* ============ 菜单 ============ */
+    /** 在 anchorEl 旁弹出菜单；items: [{label, checked, onSelect}] */
     function menu(anchorEl, items) {
+        /*
+         * 定位策略：fixed + 锚点实测坐标。
+         * 旧实现把 .fx-menu-wrap 插进锚点的父节点——而父节点是 flex 容器
+         * （日志页的 .fx-inline），插入一个 inline-block 会参与 flex 布局并挤动
+         * 兄弟元素，菜单（absolute 相对它定位）于是跟着漂移。
+         * 现在 pop 直接挂在 body 下，只按锚点的 getBoundingClientRect 定位，
+         * 不改变文档流，滚动/布局变化时跟随重算。
+         */
         const pop = document.createElement("div");
         pop.className = "fx-menu";
         pop.setAttribute("role", "menu");
@@ -463,6 +499,7 @@
                 it.onSelect(); };
             pop.appendChild(btn);
         });
+        /** 按锚点实时位置摆放；超出视口时向内侧收 */
         function place() {
             const r = anchorEl.getBoundingClientRect();
             pop.style.visibility = "hidden";
@@ -470,13 +507,13 @@
             const pw = pop.offsetWidth || 168;
             const ph = pop.offsetHeight || 160;
             const gap = 6;
-            let left = r.right - pw;
+            let left = r.right - pw; // 右对齐锚点
             if (left < 8)
-                left = 8;
+                left = 8; // 左边越界
             if (left + pw > innerWidth - 8)
                 left = innerWidth - 8 - pw;
-            let top = r.bottom + gap;
-            if (top + ph > innerHeight - 8) {
+            let top = r.bottom + gap; // 默认向下展开
+            if (top + ph > innerHeight - 8) { // 下方空间不够则向上
                 top = r.top - gap - ph;
                 if (top < 8)
                     top = 8;
@@ -494,6 +531,8 @@
         });
         return { close };
     }
+    /* ============ 折叠面板 ============ */
+    /** 渲染 FAQ 式折叠列表到 container；items: [{q, a}] */
     function accordion(container, items) {
         container.innerHTML = "";
         const list = document.createElement("div");
@@ -531,6 +570,8 @@
         });
         container.appendChild(list);
     }
+    /* ============ 状态视图 ============ */
+    /** kind: "loading" | "empty" | "error" */
     function stateView(kind, opts) {
         const o = opts || {};
         const box = document.createElement("div");
@@ -565,6 +606,8 @@
         container.innerHTML = "";
         container.appendChild(stateView(kind, opts));
     }
+    /* ============ 搜索过滤 ============ */
+    /** 订阅搜索框输入，对 rows 做包含匹配过滤 */
     function filterRows(input, selector, getText) {
         const apply = () => {
             const q = input.value.trim().toLowerCase();
@@ -577,6 +620,10 @@
         input.addEventListener("search", apply);
         return apply;
     }
+    /* ============ 无障碍 ============ */
+    /** 给一组元素统一添加键盘激活（Enter / Space）
+     *  接受 Array / NodeList / HTMLCollection / 单个元素——
+     *  注意不能用 Array.isArray 判断，NodeList 会返回 false 而被整体包成单元素数组。 */
     function clickable(els) {
         let list;
         if (!els)
@@ -606,6 +653,7 @@
             });
         });
     }
+    /* ============ b64 ============ */
     function b64encode(str) {
         const bytes = new TextEncoder().encode(str);
         let bin = "";
@@ -624,6 +672,7 @@
             bytes[i] = bin.charCodeAt(i);
         return new TextDecoder().decode(bytes);
     }
+    /* ============ 波浪状态环 ============ */
     function waveRingPath(pct, timeMs) {
         const R = 100, CX = 112, CY = 112;
         const p = Math.max(0, Math.min(1, pct));
@@ -640,13 +689,23 @@
         }
         return d;
     }
+    /* ============ 统一应用 ============ */
     function applyAll(s, opts) {
         applyTheme(s, opts);
         applyNavbar(s);
         syncNavbarVisibility();
+        // 字体大小 / 显示大小（设置页可调）
         document.documentElement.style.setProperty("--fx-font-scale", String(s.fontScale || 1));
         document.documentElement.style.zoom = String(s.uiScale || 1);
     }
+    /* ============ 配置表单 ============ */
+    /*
+     * 设计约束：必须原地改值，不能重新生成整份文件。
+     * 配置文件里有大量解释性注释（每项背后的决策依据），重新生成会把它们全部
+     * 抹掉——那是用户理解模块行为的主要线索。所以按行解析成 token，只替换
+     * KEY=value 里的 value 部分，注释行与顺序原样保留。
+     */
+    /** 把配置文件切成行；有 key 的行记录 value 位置，其余原样保留 */
     function parseConf(text) {
         return String(text).replace(/\r\n/g, "\n").split("\n").map((raw) => {
             const m = raw.match(/^(\s*)([A-Z][A-Z0-9_]*)(\s*)=(\s*)(.*)$/);
@@ -684,6 +743,7 @@
         }
         return hit;
     }
+    /* 控件工厂 ---------------------------------------------------------- */
     function el(tag, cls, text) {
         const n = document.createElement(tag);
         if (cls)
@@ -798,6 +858,7 @@
         wrap.appendChild(input);
         return wrap;
     }
+    /** 空格/逗号分隔的进程名列表（可增删的 chip） */
     function makeChips(value, spec, onInput) {
         const wrap = el("div", "fx-chips");
         const items = String(value || "").split(/[ ,]+/).filter(Boolean);
@@ -814,6 +875,7 @@
                 chip.appendChild(x);
                 wrap.appendChild(chip);
             });
+            // 输入框：回车添加
             const input = el("input", "fx-chips__in");
             input.type = "text";
             input.placeholder = spec.placeholder || "添加…";
@@ -835,11 +897,19 @@
         render();
         return wrap;
     }
+    /* 渲染 -------------------------------------------------------------- */
+    /**
+     * 渲染结构化配置表单。
+     * schema: [{group, items:[{key, type, label, desc, min, max, step, unit, options, placeholder, source}]}]
+     *   source: "conf"（默认，读写配置文件行）| "param"（读写 /sys/module/ifas/parameters）
+     * opts: { text, schema, params, onChange, onParamChange }
+     * 返回 { el, serialize, dirtyKeys, changed, paramDirty }
+     */
     function configForm(opts) {
         const lines = parseConf(opts.text || "");
         const params = Object.assign({}, opts.params || {});
-        const dirty = new Set();
-        const paramDirty = new Set();
+        const dirty = new Set(); // conf 键
+        const paramDirty = new Set(); // 内核参数
         const root = el("div", "fx-confform");
         const api = {
             el: root,
@@ -854,6 +924,7 @@
             paramChanges: () => Array.from(paramDirty).map((k) => [k, params[k]]),
             markClean: () => { dirty.clear(); paramDirty.clear(); },
         };
+        // 节流：拖滑块时 input 事件很密，只在一帧内通知一次底部栏
         let notifyScheduled = false;
         const notify = () => {
             if (notifyScheduled || !opts.onChange)
@@ -864,8 +935,11 @@
                 opts.onChange(dirty.size + paramDirty.size);
             });
         };
+        // 先建分组标题与卡片，收集行任务；行本身分帧渲染。
+        // 真机上配置页有 300+ 节点，一次性创建会明显卡顿。
         const rowTasks = [];
         (opts.schema || []).forEach((group) => {
+            // 过滤掉真实不存在的键：conf 键看文件里有没有，param 键看内核是否导出
             const present = (group.items || []).filter((it) => {
                 if (it.source === "param")
                     return Object.prototype.hasOwnProperty.call(params, it.key);
@@ -873,6 +947,7 @@
             });
             if (!present.length)
                 return;
+            // 分组标题（2.1.5 之前丢了这一行，配置页只剩卡片、没有分节标题）
             root.appendChild(el("h2", "fx-section", group.title));
             const card = el("div", "fx-card fx-card--tight");
             root.appendChild(card);
@@ -904,6 +979,7 @@
                     dirty.add(it.key);
                 }
                 row.classList.add("fx-confrow--dirty");
+                // 行内预览：旧值 → 新值（保存前就能看出改了什么）
                 let delta = row.querySelector(".fx-confrow__delta");
                 if (!delta) {
                     delta = el("div", "fx-confrow__delta");
@@ -935,6 +1011,7 @@
                 row.classList.add("fx-confrow--stack");
             }
             else if (it.type === "apps") {
+                // 目标应用：不在这里直接编辑，跳到独立二级页勾选（应用多，chips 不适合）
                 const cnt = String(raw == null ? "" : raw).split(/[\s,]+/).filter(Boolean).length;
                 const btn = el("button", "fx-btn fx-btn--tonal fx-btn--sm");
                 btn.type = "button";
@@ -950,6 +1027,7 @@
             row.appendChild(ctl);
             return row;
         };
+        // 每帧渲染 10 行：首屏立刻出现，剩余行后续帧补齐
         let taskIdx = 0;
         const renderChunk = () => {
             const end = Math.min(taskIdx + 10, rowTasks.length);
@@ -967,6 +1045,7 @@
         }
         return api;
     }
+    /* ============ 导出 ============ */
     global.FX = {
         t, setLang, STRINGS,
         loadSettings, saveSettings, DEFAULTS, exportTheme, importTheme,

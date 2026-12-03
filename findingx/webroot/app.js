@@ -1,3 +1,9 @@
+/*
+ * Finding X — 页面逻辑（TypeScript 7.0 迁移自 index.html 内联脚本）
+ *
+ * 依赖 ui.ts 暴露的 window.FX；编译为经典脚本后由 index.html 以
+ * <script src="app.js"></script> 引入（在 ui.js 之后）。
+ */
 "use strict";
 (function () {
     const FX = window.FX;
@@ -8,9 +14,10 @@
     let dashTimer = null;
     let ringRaf = null;
     let ringPct = 0, ringTarget = 0;
-    let running = false;
+    let running = false; // 守护是否在跑（决定按钮文案）
     let lastState = null;
     const applyUI = () => FX.applyAll(S);
+    /* ---- 分段控件 ---- */
     function bindSegGroups() {
         document.querySelectorAll("[data-setting]").forEach((group) => {
             const key = group.getAttribute("data-setting");
@@ -35,6 +42,7 @@
             });
         });
     }
+    /* ---- 风扇（/sys/kernel/fan/*） ---- */
     let fanEn = false, fanLv = 0, fanUnsupported = false, fanBusy = false;
     async function initFan() {
         if (fanBusy)
@@ -60,7 +68,7 @@
             st.textContent = (fanEn ? "手动 · 档位 " + fanLv : "系统接管") +
                 (j.speed && j.speed !== "?" ? " · 转速 " + j.speed : "");
         }
-        catch (e) { }
+        catch (e) { /* 后端不可用时保持静默 */ }
     }
     async function applyFan() {
         if (fanUnsupported || fanBusy)
@@ -68,6 +76,7 @@
         fanBusy = true;
         try {
             const r = await call("fan_set", fanEn ? "1" : "0", String(fanLv));
+            // 档位节点拒绝写入时后端只返回 warn：开关已生效，不按失败处理
             if (r && r.warn) {
                 FX.toast("开关已生效，档位未写入（节点拒绝）", 3000);
             }
@@ -93,8 +102,9 @@
         fanLv = parseInt($("fanLevel").value, 10) || 0;
         applyFan();
     });
-    let keepConfForm = false;
-    let confSaveFailUntil = 0;
+    /* ---- 路由 ---- */
+    let keepConfForm = false; // 从二级页返回时保留表单，避免丢掉未保存的改动
+    let confSaveFailUntil = 0; // 保存失败后的冷却截止时间（毫秒），避免每次切页都重试
     const pageScroll = {};
     async function showPage(name) {
         if (!PAGES.includes(name))
@@ -112,6 +122,7 @@
                 b.removeAttribute("aria-current");
         });
         FX.syncNavbarVisibility();
+        // 采样定时器只跟页面类型有关，已经在跑就复用，别每次切页都重建
         const needDash = name === "dash";
         if (needDash) {
             if (!dashTimer)
@@ -120,6 +131,7 @@
         else {
             stopDash();
         }
+        // 先让页面切换完成再发请求；exec 是同步调用，放在同一帧里会让底栏点起来发滞
         if (name === "conf" && !keepConfForm) {
             requestAnimationFrame(() => { loadConf().catch(showLoadError); });
         }
@@ -130,9 +142,12 @@
         if (name === "settings")
             initFan();
         window.scrollTo(0, pageScroll[name] || 0);
+        // 离开配置页时在后台保存未提交的改动。
+        // 不 await：保存要走 N 次 exec，等它完成再切页会让底栏点起来非常卡。
+        // 失败后 30 秒内不再自动重试，避免每次切页都触发一轮必然失败的写盘。
         if (prev === "conf" && name !== "conf" && formMain
             && Date.now() >= confSaveFailUntil
-            && (formMain.totalDirty > 0 || (formSf && formSf.dirtyCount > 0))) {
+            && formMain.totalDirty > 0) {
             saveConf(true).catch(() => { });
         }
     }
@@ -142,6 +157,7 @@
     $("bTopSettings").addEventListener("click", () => showPage("settings"));
     $("bDashRefresh").addEventListener("click", () => { refreshDash(); });
     $("bSettingsBack").addEventListener("click", () => showPage("dash"));
+    /* ---- 恢复默认 ---- */
     $("bSettingsReset").addEventListener("click", async () => {
         const ok = await FX.confirmDialog({ title: FX.t("settings.reset"), body: FX.t("settings.resetBody") });
         if (!ok)
@@ -160,6 +176,7 @@
                 out.push(c);
         }
         const ab = w.AndroidBridge;
+        // 独立 APK：原生桥用 su -c 执行，回调式异步；返回结构与 ksu.exec 一致
         if (ab && typeof ab.execAsync === "function") {
             const g = w;
             if (!g.__fxExecWait) {
@@ -183,6 +200,8 @@
         }
         return out;
     }
+    /** 单次调用，返回 {stdout} 或抛出。bridgeUnusable 标记表示“这个桥给的数据
+     *  没法用”，调用方可以换下一个桥重试；普通错误（退出码非 0）不重试。 */
     async function execOnce(bridge, cmd) {
         let r = bridge.exec(cmd);
         if (r && typeof r.then === "function")
@@ -237,12 +256,18 @@
             }
             catch (e) {
                 last = e;
+                // 只有“桥不可用”才换下一个；命令本身失败（退出码非 0）立即上报，
+                // 避免把有副作用的命令在其他桥上再执行一遍
                 if (!e || !e.bridgeUnusable)
                     throw e;
             }
         }
         throw last;
     }
+    /** 调用后端。args 原样作为独立参数传给 shell（内部负责加引号，
+     *  调用方不要再自己拼引号——曾因此拼出 ''name' '55'' 导致命令错乱、
+     *  保存静默失败却把脏标记清掉）。
+     *  stdout 可能混入杂音（某些管理器把 stderr 合并进来），逐行从后往前试解析。 */
     async function call(action, ...args) {
         const shellQuote = (value) => "'" + value.replaceAll("'", "'\\''") + "'";
         const cmd = ["sh", "/data/adb/modules/findingx/webui.sh", action, ...args]
@@ -267,6 +292,7 @@
         }
         throw new Error("后端未返回有效 JSON（" + (lines.length ? lines[lines.length - 1].slice(0, 160) : "空输出") + "）");
     }
+    /* ---- 仪表盘 ---- */
     function stopDash() {
         if (dashTimer) {
             clearInterval(dashTimer);
@@ -278,11 +304,13 @@
         }
     }
     function startDash() {
+        // 幂等：已经在采样就不要重建定时器，否则每次切页都会多发一次 status
         if (dashTimer) {
             if (curPage === "dash" && !ringRaf)
                 ringLoop();
             return;
         }
+        // 先让页面切过去再发请求（exec 在 WebUI 容器里是一次进程调用，同步排队会卡住首帧）
         setTimeout(refreshDash, 16);
         dashTimer = window.setInterval(refreshDash, 2000);
         if (curPage === "dash")
@@ -314,6 +342,7 @@
         setBadge("sEng", st.engaged ? "primary" : "off", st.engaged ? FX.t("dash.delivering") : FX.t("dash.idle"));
         setBadge("sGate", st.overTemp ? "err" : "on", st.overTemp ? FX.t("dash.paused") : FX.t("dash.normal"));
         $("mTemp").innerHTML = (st.temp != null && st.temp >= 0 ? st.temp : "—") + "<small>℃</small>";
+        // 温度上限来自 fxd 的 tempLimit：仪表盘直接显示，避免用户看不到门控阈值
         const tempKey = $("mTemp").parentElement.querySelector(".fx-metric__k");
         if (tempKey) {
             tempKey.textContent = FX.t("dash.temp");
@@ -329,6 +358,7 @@
         setRing("rcTemp", (st.temp ?? 0) >= 0 ? st.temp : 0);
         setRing("rcFrames", 66);
         setRing("rcEvents", 33);
+        // 连接状态（noactive 风格）：逐项显示加载是否成功
         const env = j.env || {};
         const connKeys = ["module", "backend", "fxd", "ifas", "root"];
         const allOk = connKeys.every((k) => env[k] === 1);
@@ -369,13 +399,18 @@
             renderDash(j);
         }
         catch {
+            // Dashboard status is optional; do not surface bridge errors here.
         }
     }
+    /* ---- 配置 ----
+     * 表单视图为主：按 schema 渲染 24 个配置项，原地改值（保留注释与键顺序）。
+     * 源码视图保留，用于查看注释原文或粘贴整份配置。
+     */
     const CONF_SCHEMA = [
         {
             title: "引擎", items: [
                 { key: "ENABLED", type: "toggle", label: "启用 IFAS 引擎",
-                    desc: "关闭后只运行 SF 引擎，service.sh 不拉起 fxd" },
+                    desc: "关闭后停止 FindingX 帧调度" },
                 { key: "TARGET_FPS", type: "number", label: "目标帧率", desc: "事件节奏基准", min: 24, max: 240, step: 1, unit: "fps" },
                 { key: "SAMPLE_MS", type: "number", label: "采样周期", desc: "越小越及时，也越费电", min: 4, max: 100, step: 1, unit: "ms" },
                 { key: "LEVEL", type: "number", label: "性能档位", desc: "1 性能优先 / 2 均衡 / 3 轻度节能 / 4 明显节能；应用页可单独覆盖", min: 1, max: 4, step: 1 },
@@ -411,6 +446,8 @@
                 { key: "SCAN_MS", type: "number", label: "目标扫描周期", desc: "查找前台进程的间隔", min: 200, max: 10000, step: 100, unit: "ms" },
             ],
         },
+        /* ---- 以下直接读写 /sys/module/ifas/parameters（改完立即生效，重启丢失）----
+           ifas_enable 与 enable_gpu_policy 不在此列：由 fxd 启动时接管并负责还原。 */
         {
             title: "内核 · CPU 负载门控", items: [
                 { key: "cpu_loading_enable", source: "param", type: "toggle", label: "启用 CPU 负载门控",
@@ -473,25 +510,11 @@
             ],
         },
     ];
-    const SF_SCHEMA = [
-        {
-            title: "SF 引擎", items: [
-                { key: "SF_ENABLED", type: "toggle", label: "启用 SF 引擎", desc: "关闭后开机不写任何 debug.sf.* 属性" },
-                { key: "SF_GL_BACKPRESSURE", type: "toggle", label: "合成背压", desc: "把集中丢帧摊平为均匀轻微延迟（低风险）" },
-                { key: "SF_PREDICTIVE_BACKPRESSURE", type: "toggle", label: "预测式背压", desc: "提前一帧预判，效果优于普通背压（Android 13+）" },
-                { key: "SF_LAYER_CACHING", type: "toggle", label: "图层缓存", desc: "缓存未变化图层，减少每帧重复合成开销" },
-                { key: "SF_FRAME_RATE_OVERRIDE", type: "toggle", label: "帧率覆盖", desc: "让 SF 按内容决定帧率（中风险，默认开）" },
-                { key: "SF_FRAME_RATE_MULTIPLE_THRESHOLD", type: "number", label: "帧率倍数阈值", desc: "仅在上项开启时生效，0 = 不设", min: 0, max: 100, step: 1 },
-                { key: "SF_IDLE_TIMER_MS", type: "number", label: "空闲计时", desc: "0 = 系统默认", min: 0, max: 10000, step: 100, unit: "ms" },
-                { key: "SF_LATCH_UNSIGNALED", type: "toggle", label: "不等 vsync 提交", desc: "降低约一帧延迟，可能撕裂（中高风险）" },
-            ],
-        },
-    ];
-    let confText = { main: "", sf: "" };
-    let koParams = {};
-    let formMain = null, formSf = null;
+    let confText = { main: "" };
+    let koParams = {}; // /sys/module/ifas/parameters 的实时值
+    let formMain = null;
     function dirtyTotal() {
-        return (formMain ? formMain.totalDirty : 0) + (formSf ? formSf.dirtyCount : 0);
+        return formMain ? formMain.totalDirty : 0;
     }
     function updateSaveBar() {
         const n = dirtyTotal();
@@ -513,10 +536,6 @@
             onChange: updateSaveBar,
             onOpenApps: () => showPage("apps"),
         });
-        formSf = FX.configForm({
-            text: confText.sf, schema: SF_SCHEMA,
-            onChange: updateSaveBar,
-        });
         const wrap = document.createElement("div");
         wrap.appendChild(formMain.el);
         if (Object.keys(koParams).length) {
@@ -526,24 +545,26 @@
             note.textContent = "直接读写 /sys/module/ifas/parameters/：改动立即生效，并保存到 /data/adb/findingx/kernel_params.conf，开机由守护重新应用。";
             wrap.appendChild(note);
         }
-        wrap.appendChild(formSf.el);
         host.appendChild(wrap);
         updateSaveBar();
     }
+    /** 拉取两份配置 + 内核参数。参数读不到时整组自动隐藏（不同 ko 参数集不同）。
+     *  加序号防重入：快速切页会并发触发多次加载，旧请求的结果必须丢弃，
+     *  否则会把刚渲染好的表单又重建一遍（表现为闪一下、更差的会卡顿）。 */
     let confLoadSeq = 0;
     async function loadConf() {
         const seq = ++confLoadSeq;
+        // 一次拿到配置 + 参数。WebView 的 exec 是同步阻塞的，
+        // 原来 read_main/read_sf/params 三次调用会把切到配置页的动作拖慢数百毫秒。
         const j = await call("all");
         const main = FX.b64decode(j.main);
-        const sf = FX.b64decode(j.sf);
         const params = j.params || {};
         if (seq !== confLoadSeq)
-            return;
+            return; // 已有更新的加载请求，丢弃本次
         confText.main = main;
-        confText.sf = sf;
         koParams = params;
         buildForms();
-        updateAppsButton();
+        updateAppsButton(); // 表单重建后同步「已选 N 个应用」
     }
     function showLoadError(e) {
         const err = e;
@@ -552,13 +573,13 @@
             title: FX.t("state.error"), body: err.message, onRetry: () => loadConf().catch(showLoadError),
         });
     }
+    /** 保存：配置走文件，内核参数逐个写 sysfs（顺序写，失败单独报告） */
     async function saveConf(silent) {
-        if (!formMain && !formSf)
+        if (!formMain)
             return;
         const mainKeys = formMain ? Array.from(formMain.dirtyKeys) : [];
-        const sfKeys = formSf ? Array.from(formSf.dirtyKeys) : [];
         const paramChanges = formMain ? formMain.paramChanges() : [];
-        if (!mainKeys.length && !sfKeys.length && !paramChanges.length) {
+        if (!mainKeys.length && !paramChanges.length) {
             if (!silent)
                 FX.toast("没有改动");
             return;
@@ -566,6 +587,9 @@
         let confOk = 0;
         const confFail = [];
         const paramFail = [];
+        /* 1.11.0：整文件写入（一次 exec）优先。
+           逐键写 58 次会把保存/切页拖到几秒，每次还有失败概率。
+           整份 base64 约 4-5KB；万一管理器截断，回退逐键保证兼容。 */
         async function writeWhole(action, form, dirtySet, names) {
             if (!names.length || !form)
                 return;
@@ -578,7 +602,7 @@
                 for (const k of names) {
                     const want = String(form.value(k) ?? "");
                     try {
-                        const r = await call("set_conf", action === "save_main" ? "findingx.conf" : "sf.conf", k, want);
+                        const r = await call("set_conf", "findingx.conf", k, want);
                         if (String(r.value).trim() !== want.trim()) {
                             throw new Error("回读不一致：" + r.value);
                         }
@@ -592,7 +616,7 @@
             }
         }
         await writeWhole("save_main", formMain, formMain ? formMain.dirtyKeys : new Set(), mainKeys);
-        await writeWhole("save_sf", formSf, formSf ? formSf.dirtyKeys : new Set(), sfKeys);
+        /* 内核参数：一次 param_set_many 写完（35 项 ≈ 700 字节） */
         if (paramChanges.length) {
             try {
                 const pairs = paramChanges.map(([k, v]) => k + "=" + v).join(",");
@@ -636,6 +660,9 @@
         $("saveBar").classList.remove("fx-show");
         loadConf().then(() => FX.toast("已重新加载")).catch(showLoadError);
     });
+    /* ---- 目标应用二级页 ----
+     * 勾选立即写文件（set_conf），写完回读；与配置页的“保存”按钮解耦，
+     * 避免用户以为还要再点一次保存。 */
     let appsAll = [];
     let appsSel = new Set();
     function appsValue() {
@@ -650,7 +677,7 @@
                 const j = await call("read_main");
                 confText.main = FX.b64decode(j.b64);
             }
-            catch (e) { }
+            catch (e) { /* 下面统一报错 */ }
         }
         appsSel = new Set(appsValue().split(/[\s,]+/).filter(Boolean));
         appLevels = parseAppProfiles();
@@ -667,7 +694,8 @@
         }
         renderApps();
     }
-    let appLevels = {};
+    /* ---- 应用级性能档位（0 = 跟随全局） ---- */
+    let appLevels = {}; // pkg -> 0..4
     const APP_LEVEL_NAMES = { 0: "跟随", 1: "性能", 2: "均衡", 3: "节能", 4: "省电" };
     function parseAppProfiles() {
         const m = confText.main.match(/^APP_PROFILES=(.*)$/m);
@@ -684,7 +712,7 @@
     }
     async function cycleAppLevel(pkg) {
         const cur = appLevels[pkg] || 0;
-        const next = (cur + 1) % 5;
+        const next = (cur + 1) % 5; // 跟随 -> 性能 -> 均衡 -> 节能 -> 省电 -> 跟随
         try {
             const r = await call("set_app_level", pkg, String(next));
             const val = String(r.value || "");
@@ -748,6 +776,7 @@
             row.style.display = (!q || pkg.toLowerCase().indexOf(q) >= 0) ? "" : "none";
         });
     }
+    /** 列表只构建一次；搜索只切换 display，不重建 DOM（应用多时重建会卡） */
     function renderApps() {
         const host = $("appsHost");
         let card = host.querySelector(".fx-card");
@@ -803,11 +832,13 @@
         }
     }
     $("bAppsBack").addEventListener("click", () => {
-        keepConfForm = !!(formMain || formSf);
+        // 只有配置页真的加载过才保留表单；否则从应用页返回会是一片空白
+        keepConfForm = !!formMain;
         showPage("conf");
         updateAppsButton();
     });
     $("inAppSearch").addEventListener("input", renderApps);
+    /* ---- 设置搜索 ---- */
     function wireSettingsSearch() {
         const input = $("inSettingsSearch");
         if (!input)
@@ -830,9 +861,11 @@
             }
         });
     }
+    /* ---- 无障碍 ---- */
     function wireA11y() {
         FX.clickable(document.querySelectorAll(".fx-accordion__head"));
     }
+    /* ---- 启动 ---- */
     function boot() {
         FX.setLang((navigator.language || "zh").toLowerCase().startsWith("zh") ? "zh" : "en");
         bindSegGroups();
@@ -842,6 +875,7 @@
         wireA11y();
         showPage("dash");
     }
+    /* 旋转屏幕 / 改变窗口尺寸后底栏高度会变，重新测量 */
     window.addEventListener("resize", () => FX.syncNavbarHeight());
     document.addEventListener("visibilitychange", () => {
         if (document.hidden)

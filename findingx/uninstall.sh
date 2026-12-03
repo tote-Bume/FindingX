@@ -86,9 +86,9 @@ if command -v resetprop >/dev/null 2>&1; then
         resetprop --delete "$p" 2>/dev/null
     done
 fi
-
 [ -d /data/adb/modules/xts ] || rm -rf /data/adb/xts
 
+rm -f "$DATA/sf.conf" "$DATA/scene.override.conf"
 rm -rf "$DATA"
 
 rm -f /data/adb/findingx/watchdog.state /data/adb/findingx/watchdog.log

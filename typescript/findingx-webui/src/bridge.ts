@@ -3,7 +3,6 @@ export type BackendAction =
   | "all"
   | "read_main"
   | "save_main"
-  | "save_sf"
   | "set_conf"
   | "param_set_many"
   | "log"

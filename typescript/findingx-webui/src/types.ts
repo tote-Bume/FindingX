@@ -63,7 +63,7 @@ export interface ConfItem {
   label: string;
   desc: string;
   source: "conf" | "param" | "sf";
-  file?: "findingx.conf" | "sf.conf";
+  file?: "findingx.conf";
   type: "bool" | "num" | "slider" | "text" | "apps" | "enum";
   min?: number;
   max?: number;

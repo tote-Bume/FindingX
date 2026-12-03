@@ -5,7 +5,6 @@ export interface StrategyOverride {
   LEVEL?: 1 | 2 | 3 | 4;
   TARGET_FPS?: number;
   ENABLE_GPU_POLICY?: 0 | 1;
-  SCENE_AUTO?: 0 | 1;
 }
 
 export function validateStrategy(input: StrategyOverride): string[] {

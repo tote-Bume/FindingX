@@ -6,7 +6,7 @@
 //   * 配置解析（含 TEMP_STAGES / TEMP_RISE_RATE / LEVEL / APP_PROFILES）
 //   * ioctl 三通道（CPU 0x40286701 / GPU 0x4028671e / CONNECT 0x4028670f，40 字节包）
 //   * CPU 采样（/proc/<pid>/stat；全局模式读 /proc/stat）
-//   * GPU 采样（gpu_busy_percentage，回退 gpubusy 差分）
+//   * CPU 负载与温度采样
 //   * 温度（sysfs 多 zone、4℃/s 升 12℃/s 降、分级压制、上升速率预判）
 //   * engage/release（四档 + 应用级覆盖）
 //   * 内核参数持久化应用（kernel_params.conf）
@@ -35,7 +35,6 @@ const PID_PATH = DATA_DIR ++ "/fxd.pid";
 const PARAMS_BAK = DATA_DIR ++ "/backup/params.bak";
 const CEIL_BAK = DATA_DIR ++ "/backup/ceiling.bak";
 const KERNEL_PARAMS = DATA_DIR ++ "/kernel_params.conf";
-const SCENE_OVERRIDE = DATA_DIR ++ "/scene.override.conf";
 
 const CMD_CPU = abi.cmd_cpu;
 const CMD_GPU = abi.cmd_gpu;
@@ -166,12 +165,7 @@ const Config = config_mod.Config;
 fn loadConfig(path: []const u8) Config {
     var buf: [8192]u8 = undefined;
     const n = readAll(path, &buf) orelse return Config{};
-    var c = config_mod.parse(buf[0..n]);
-    var override_buf: [4096]u8 = undefined;
-    if (readAll(SCENE_OVERRIDE, &override_buf)) |override_n| {
-        c = config_mod.applyOverride(c, override_buf[0..override_n]);
-    }
-    return c;
+    return config_mod.parse(buf[0..n]);
 }
 
 fn appLevel(cfg: *const Config, pkg: []const u8) u8 {
@@ -218,31 +212,6 @@ fn readI64(path: []const u8) i64 {
 
 fn writeStr(path: []const u8, val: []const u8) bool {
     return writeAll(path, val);
-}
-
-// ================= 采样 =================
-var gpu_prev: u64 = 0;
-var gpu_prev_ms: i64 = 0;
-
-fn gpuBusy() i32 {
-    const direct = readI64("/sys/class/kgsl/kgsl-3d0/gpu_busy_percentage");
-    if (direct >= 0) return @intCast(@min(direct, 100));
-    var buf: [64]u8 = undefined;
-    const n = readAll("/sys/class/kgsl/kgsl-3d0/gpubusy", &buf) orelse return -1;
-    var it = std.mem.tokenizeAny(u8, buf[0..n], " \t\r\n");
-    const busy = std.fmt.parseInt(u64, it.next() orelse return -1, 10) catch return -1;
-    const total = std.fmt.parseInt(u64, it.next() orelse return -1, 10) catch return -1;
-    const now = nowMs();
-    if (gpu_prev_ms == 0 or now - gpu_prev_ms < 250) {
-        gpu_prev = busy;
-        gpu_prev_ms = now;
-        return -1;
-    }
-    _ = total;
-    const db = busy -% gpu_prev;
-    gpu_prev = busy;
-    gpu_prev_ms = now;
-    return @intCast(@min(db * 100 / 250, 100));
 }
 
 fn readProcStat(pid: u32) u64 {
@@ -574,21 +543,6 @@ fn findConfiguredPackage(cfg: *const Config, pid_out: *u32, pkg_out: []u8, len_o
             pid_out.* = pid;
             len_out.* = @intCast(pkg.len);
             return;
-        }
-    }
-    if (!cfg.scene_auto) return;
-    const lists = [_]*const config_mod.StringList{ &cfg.scene_game_pkgs, &cfg.scene_browse_pkgs };
-    for (lists) |list| {
-        var j: u8 = 0;
-        while (j < list.len) : (j += 1) {
-            const pkg = list.items[j][0..list.lens[j]];
-            const pid = findPid(pkg);
-            if (pid > 0) {
-                @memcpy(pkg_out[0..pkg.len], pkg);
-                pid_out.* = pid;
-                len_out.* = @intCast(pkg.len);
-                return;
-            }
         }
     }
 }
@@ -971,7 +925,7 @@ pub fn main(init: std.process.Init) !void {
         }
 
         // 目标扫描
-        if ((cfg.app_n > 0 or (cfg.scene_auto and (cfg.scene_game_pkgs.len > 0 or cfg.scene_browse_pkgs.len > 0))) and now >= scan_due) {
+        if (cfg.app_n > 0 and now >= scan_due) {
             scan_due = now + @as(i64, @intCast(cfg.scan_ms));
             var found: u32 = 0;
             var found_pkg: [64]u8 = undefined;
@@ -986,8 +940,7 @@ pub fn main(init: std.process.Init) !void {
                 tid = found;
                 @memcpy(cur_pkg_buf[0..found_len], found_pkg[0..found_len]);
                 cur_pkg_len = found_len;
-                const scene = config_mod.sceneForPackage(&cfg, cur_pkg_buf[0..cur_pkg_len]);
-                logf("target: tid={d} pkg={s} scene={s}", .{ tid, cur_pkg_buf[0..cur_pkg_len], @tagName(scene) });
+                logf("target: tid={d} pkg={s}", .{ tid, found_pkg[0..found_len] });
             } else if (found == 0 and tid != 1) {
                 if (engaged) {
                     _ = ioctlPkg(fd, CMD_CONNECT, tid, 0, cfg.ident);
@@ -1008,17 +961,9 @@ pub fn main(init: std.process.Init) !void {
 
         if (!engaged or now - last_sample_ms >= 60) {
             last_sample_ms = now;
-            const gb = gpuBusy();
             const cb = cpuBusy(tid, &prev_proc);
-            busy = -1;
-            if (gb >= 0 and cb >= 0) {
-                busy = if (gb > cb) gb else cb;
-            } else if (gb >= 0) {
-                busy = gb;
-            } else if (cb >= 0) {
-                busy = cb;
-            }
-            if (gb < 0 and cb < 0 and !engaged) {
+            busy = cb;
+            if (cb < 0 and !engaged) {
                 sleepNs(200 * 1_000_000);
                 continue;
             }
@@ -1065,7 +1010,7 @@ pub fn main(init: std.process.Init) !void {
             // 应用压制 / 恢复
             // 只在有目标应用（或正在投递）时压频；桌面/空闲不压，
             // 否则开机热机阶段桌面会被 ceiling 拖慢。
-            const active_target = tid != 1 or cur_pkg_len > 0 or engaged;
+            const active_target = tid != 1 or engaged;
             if (active_target) {
                 if (stage_pct < 100) {
                     if (ceilingSetPct(stage_pct) and ceiling_low_pct != stage_pct) {

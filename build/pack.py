@@ -25,7 +25,7 @@ import zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = os.path.join(ROOT, "findingx")
-FILES = ["bin", "config", "customize.sh", "post-fs-data.sh",
+FILES = ["bin", "config", "customize.sh",
          "service.sh", "uninstall.sh"]
 
 FORBIDDEN = ("miui", "joyose", "oiface", "oplus", "hyperos", "coloros")
@@ -142,7 +142,7 @@ def main():
 
         if "bin/webui.sh" in names or any(n.startswith("webroot/") for n in names):
             fail("WebUI must not be bundled (removed in 4.31.01)")
-        for need in ("bin/fxd", "bin/fx.sh", "bin/watchdog.sh", "bin/xtsd", "bin/fx-agent", "bin/scene_bridge.sh"):
+        for need in ("bin/fxd", "bin/fx.sh", "bin/watchdog.sh", "bin/xtsd", "bin/fx-agent"):
             if need not in names:
                 fail("missing " + need)
 

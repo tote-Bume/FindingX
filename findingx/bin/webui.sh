@@ -9,7 +9,6 @@
 #   status               综合状态（守护 + 内核参数 + 模块版本 + state.json）
 #   read_main            读主配置 → {"ok":true,"b64":"..."}
 #   save_main  <b64>     写主配置
-#   save_sf    <b64>     写 SF 配置
 #   log       <name>     日志（fxd|sf|fx）末 200 行
 #
 
@@ -69,8 +68,6 @@ action_status() {
     FXD_OK=0; [ -x "$CORE_DIR/bin/fxd" ] && FXD_OK=1
     IFAS_OK=0; [ -d /sys/module/ifas ] && IFAS_OK=1
     ROOT_OK=0; command -v su >/dev/null 2>&1 && ROOT_OK=1
-    SF_EN=$(grep -m1 '^ENABLED=' "$DATA/sf.conf" 2>/dev/null | cut -d= -f2-)
-    [ -z "$SF_EN" ] && SF_EN=0
     XTS_OK=0
     XP=$(cat /data/adb/xts/xtsd.pid 2>/dev/null)
     [ -n "$XP" ] && kill -0 "$XP" 2>/dev/null && XTS_OK=1
@@ -80,8 +77,8 @@ action_status() {
     KPROF=$(grep -m1 '^KERNEL_PROFILE=' "$DATA/findingx.conf" 2>/dev/null | cut -d= -f2-)
     [ -z "$KPROF" ] && KPROF="auto"
     [ "$KPROF" = "auto" ] && KPROF="$KREL"
-    printf '{"ok":true,"running":%s,"version":"%s","versionCode":"%s","state":%s,"ko":{"ifas_enable":"%s","enable_gpu_policy":"%s","dev":"%s"},"sf":{"enabled":%s},"xts":{"running":%s},"kernel":"%s","kernelProfile":"%s","env":{"module":%s,"backend":%s,"fxd":%s,"ifas":%s,"root":%s}}\n' \
-        "$RUNNING" "$V" "$VC" "$S" "${IE:-?}" "${EGP:-?}" "$DEVP" "$SF_EN" "$XTS_OK" "$KREL" "$KPROF" "$MOD_OK" "$BE_OK" "$FXD_OK" "$IFAS_OK" "$ROOT_OK"
+    printf '{"ok":true,"running":%s,"version":"%s","versionCode":"%s","state":%s,"ko":{"ifas_enable":"%s","enable_gpu_policy":"%s","dev":"%s"},"xts":{"running":%s},"kernel":"%s","kernelProfile":"%s","env":{"module":%s,"backend":%s,"fxd":%s,"ifas":%s,"root":%s}}\n' \
+        "$RUNNING" "$V" "$VC" "$S" "${IE:-?}" "${EGP:-?}" "$DEVP" "$XTS_OK" "$KREL" "$KPROF" "$MOD_OK" "$BE_OK" "$FXD_OK" "$IFAS_OK" "$ROOT_OK"
 }
 
 action_read_b64() {
@@ -163,7 +160,6 @@ action_set_conf() {
         : ;;
     *)
         # unknown keys are allowed for forward compatibility, but reject obvious cross-file writes
-        case "$F" in *sf.conf) case "$K" in SF_*) ;; *) out_err "SF 配置键不属于 sf.conf"; return;; esac;; esac
         ;;
     esac
     case "$V" in
@@ -346,12 +342,9 @@ params_json() {
 # 原来进入配置页要跑 read_main + read_sf + params 三次，合并后只跑一次。
 action_all() {
     repair_conf "$DATA/findingx.conf"
-    repair_conf "$DATA/sf.conf"
     M=""
     [ -f "$DATA/findingx.conf" ] && M=$(cat "$DATA/findingx.conf" | b64)
-    S=""
-    [ -f "$DATA/sf.conf" ] && S=$(cat "$DATA/sf.conf" | b64)
-    printf '{"ok":true,"main":"%s","sf":"%s","params":%s}\n' "$M" "$S" "$(params_json)"
+    printf '{"ok":true,"main":"%s","params":%s}\n' "$M" "$(params_json)"
 }
 
 # 把内核参数的改动记到 kernel_params.conf：重启后由 fxd 重新应用。
@@ -466,12 +459,11 @@ status) action_status ;;
 all) action_all ;;
 read_main) repair_conf "$DATA/findingx.conf"; action_read_b64 "$DATA/findingx.conf" ;;
 save_main) action_save_b64 "$DATA/findingx.conf" "$(strip_q "$2")" ;;
-save_sf) action_save_b64 "$DATA/sf.conf" "$(strip_q "$2")" ;;
 set_conf)
     # 参数先剥引号；值用 base64 传，避免空格被 Runtime.exec 切碎
     _F=$(strip_q "$2"); _K=$(strip_q "$3"); _V=$(strip_q "$4")
     case "$_F" in
-    findingx.conf|sf.conf)
+    findingx.conf)
         # 单值走明文：base64 在部分管理器里会被转义破坏（回读成空串）
         action_set_conf "$DATA/$_F" "$_K" "$_V"
         ;;

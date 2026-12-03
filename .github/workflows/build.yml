@@ -84,7 +84,7 @@ jobs:
           $z = [System.IO.Compression.ZipFile]::OpenRead($zip.FullName)
           try {
             Write-Host "entries: $($z.Entries.Count)"
-            if ($z.Entries.Count -lt 14) { throw "entry count too low" }
+            if ($z.Entries.Count -lt 11) { throw "entry count too low" }
             $names = @($z.Entries | ForEach-Object FullName)
             if ($names | Where-Object { $_ -match '(^|/)\.\.(/|$)' }) { throw "unsafe archive path" }
             foreach ($entry in $z.Entries) {

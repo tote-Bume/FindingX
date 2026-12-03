@@ -16,10 +16,8 @@ SHELLS = [
     "service.sh",
     "customize.sh",
     "uninstall.sh",
-    "post-fs-data.sh",
     "bin/fx.sh",
     "bin/watchdog.sh",
-    "bin/scene_bridge.sh",
 ]
 
 errors = []
