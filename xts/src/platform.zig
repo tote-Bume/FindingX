@@ -148,8 +148,8 @@ pub fn setAffinity(tid: i32, cpus: []const u16) !void {
     try std.os.linux.sched_setaffinity(tid, &set);
 }
 
-pub fn restoreAffinity(tid: i32, set: cpu_set_t) void {
-    std.os.linux.sched_setaffinity(tid, &set) catch {};
+pub fn restoreAffinity(tid: i32, set: cpu_set_t) !void {
+    try std.os.linux.sched_setaffinity(tid, &set);
 }
 
 const UclampAttr = extern struct {

@@ -134,36 +134,41 @@ const Daemon = struct {
         }
     }
 
-    fn restoreManagedField(self: *Daemon, tid: i32, field: enum { affinity, uclamp }) void {
+    fn restoreManagedField(self: *Daemon, tid: i32, field: enum { affinity, uclamp }) bool {
         for (self.managed[0..self.managed_len]) |*m| {
             if (m.tid != tid) continue;
             switch (field) {
                 .affinity => {
-                    if (m.affinity_active) platform.restoreAffinity(tid, m.orig);
+                    if (m.affinity_active) platform.restoreAffinity(tid, m.orig) catch return false;
                     m.affinity_active = false;
                 },
                 .uclamp => {
                     if (m.uclamp_active and m.has_uclamp) {
-                        platform.setUclamp(tid, m.uclamp_min, m.uclamp_max) catch {};
+                        platform.setUclamp(tid, m.uclamp_min, m.uclamp_max) catch return false;
                     }
                     m.uclamp_active = false;
                 },
             }
-            return;
+            return true;
         }
+        return true;
     }
 
     fn restoreUnseen(self: *Daemon) void {
         var w: usize = 0;
-        for (self.managed[0..self.managed_len]) |m| {
+        var i: usize = 0;
+        while (i < self.managed_len) : (i += 1) {
+            const m = self.managed[i];
             if (m.seen_tick == self.tick_count) {
                 self.managed[w] = m;
                 w += 1;
             } else {
-                if (m.affinity_active) platform.restoreAffinity(m.tid, m.orig);
-                if (m.uclamp_active and m.has_uclamp) {
-                    platform.setUclamp(m.tid, m.uclamp_min, m.uclamp_max) catch {};
-                }
+                _ = self.restoreManagedField(m.tid, .affinity);
+                _ = self.restoreManagedField(m.tid, .uclamp);
+                const remaining = self.managed[i];
+                if (!remaining.affinity_active and !remaining.uclamp_active) continue;
+                self.managed[w] = remaining;
+                w += 1;
             }
         }
         self.managed_len = w;
@@ -171,10 +176,13 @@ const Daemon = struct {
 
     fn pruneManaged(self: *Daemon) void {
         var w: usize = 0;
-        for (self.managed[0..self.managed_len]) |m| {
+        for (self.managed[0..self.managed_len]) |*m| {
             if (platform.tidAlive(self.io, m.tid)) {
-                self.managed[w] = m;
+                self.managed[w] = m.*;
                 w += 1;
+            } else {
+                m.affinity_active = false;
+                m.uclamp_active = false;
             }
         }
         self.managed_len = w;
@@ -208,7 +216,7 @@ const Daemon = struct {
     fn restoreAll(self: *Daemon) usize {
         const n = self.managed_len;
         for (self.managed[0..n]) |m| {
-            if (m.affinity_active) platform.restoreAffinity(m.tid, m.orig);
+            if (m.affinity_active) platform.restoreAffinity(m.tid, m.orig) catch {};
             if (m.uclamp_active and m.has_uclamp) {
                 platform.setUclamp(m.tid, m.uclamp_min, m.uclamp_max) catch {};
             }
@@ -289,8 +297,8 @@ const Daemon = struct {
                 if (!need_affinity and !need_uclamp) {
                     if (self.isManaged(tid)) {
                         self.markSeen(tid);
-                        self.restoreManagedField(tid, .affinity);
-                        self.restoreManagedField(tid, .uclamp);
+                        _ = self.restoreManagedField(tid, .affinity);
+                        _ = self.restoreManagedField(tid, .uclamp);
                     }
                     continue;
                 }
@@ -301,7 +309,7 @@ const Daemon = struct {
                     platform.setAffinity(tid, d.cpus) catch continue;
                     self.updateManaged(tid, .affinity, true);
                 } else {
-                    self.restoreManagedField(tid, .affinity);
+                    _ = self.restoreManagedField(tid, .affinity);
                 }
                 if (need_uclamp) {
                     const mn: ?u16 = if (d.uclamp_min >= 0) @intCast(d.uclamp_min) else null;
@@ -309,7 +317,7 @@ const Daemon = struct {
                     platform.setUclamp(tid, mn, mx) catch continue;
                     self.updateManaged(tid, .uclamp, true);
                 } else {
-                    self.restoreManagedField(tid, .uclamp);
+                    _ = self.restoreManagedField(tid, .uclamp);
                 }
             }
         }
