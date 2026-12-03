@@ -35,7 +35,7 @@ XTS_CONF=/data/adb/xts/xts.conf
 mkdir -p "$DATA/log" "$DATA/backup"
 chmod 755 "$DATA"
 
-CONF_VERSION=5
+CONF_VERSION=6
 
 conf_version() {
     _v=$(grep -m1 '^CONF_VERSION=' "$1" 2>/dev/null | cut -d= -f2-)
@@ -60,6 +60,9 @@ migrate_conf() {
         TMP="$F.features.$$"
         grep -Ev '^(GPU_GUARD|GPU_CV_THRESHOLD|GPU_BUSY_HIGH|GPU_BOOST_MIN_PCT|GPU_DAMP_MAX_PCT|GPU_HOLD_MS|GPU_CONFIRM|SCENE_AUTO|SCENE_GAME_PKGS|SCENE_BROWSE_PKGS|TOUCH_BOOST|TB_WINDOW_MS|TB_MIN_EVENTS|TB_HOLD_MS|TB_BOOST_PCT)=' "$F" > "$TMP" 2>/dev/null || : > "$TMP"
         mv "$TMP" "$F"
+    fi
+    if [ "$KIND" = "findingx" ] && [ "$V" -lt 6 ]; then
+        _KVS="$_KVS ENABLE_GPU_POLICY=0 ENABLE_GPU_EVENTS=0"
     fi
     if [ -n "$_KVS" ]; then
         for kv in $_KVS; do

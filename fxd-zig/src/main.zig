@@ -214,6 +214,39 @@ fn writeStr(path: []const u8, val: []const u8) bool {
     return writeAll(path, val);
 }
 
+var gpu_prev_busy: u64 = 0;
+var gpu_prev_total: u64 = 0;
+var gpu_prev_sample_ms: i64 = 0;
+
+fn gpuBusy() i32 {
+    const direct = readI64("/sys/class/kgsl/kgsl-3d0/gpu_busy_percentage");
+    if (direct >= 0) return @intCast(@min(direct, 100));
+
+    var buf: [64]u8 = undefined;
+    const n = readAll("/sys/class/kgsl/kgsl-3d0/gpubusy", &buf) orelse return -1;
+    var it = std.mem.tokenizeAny(u8, buf[0..n], " \t\r\n");
+    const busy = std.fmt.parseInt(u64, it.next() orelse return -1, 10) catch return -1;
+    const total = std.fmt.parseInt(u64, it.next() orelse return -1, 10) catch return -1;
+    if (total == 0) return -1;
+
+    const now = nowMs();
+    if (gpu_prev_sample_ms == 0 or now <= gpu_prev_sample_ms) {
+        gpu_prev_busy = busy;
+        gpu_prev_total = total;
+        gpu_prev_sample_ms = now;
+        return -1;
+    }
+
+    const previous_busy = gpu_prev_busy;
+    const previous_total = gpu_prev_total;
+    gpu_prev_busy = busy;
+    gpu_prev_total = total;
+    gpu_prev_sample_ms = now;
+    const delta = busy -% previous_busy;
+    const elapsed = total -% previous_total;
+    return @intCast(@min(delta * 100 / @max(elapsed, 1), 100));
+}
+
 fn readProcStat(pid: u32) u64 {
     var path_buf: [64]u8 = undefined;
     const path = std.fmt.bufPrint(&path_buf, "/proc/{d}/stat", .{pid}) catch return 0;
@@ -961,9 +994,10 @@ pub fn main(init: std.process.Init) !void {
 
         if (!engaged or now - last_sample_ms >= 60) {
             last_sample_ms = now;
+            const gb = gpuBusy();
             const cb = cpuBusy(tid, &prev_proc);
-            busy = cb;
-            if (cb < 0 and !engaged) {
+            busy = if (gb >= 0 and cb >= 0) @max(gb, cb) else if (gb >= 0) gb else cb;
+            if (busy < 0 and !engaged) {
                 sleepNs(200 * 1_000_000);
                 continue;
             }
