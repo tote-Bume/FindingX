@@ -214,15 +214,26 @@ const Daemon = struct {
     }
 
     fn restoreAll(self: *Daemon) usize {
-        const n = self.managed_len;
-        for (self.managed[0..n]) |m| {
-            if (m.affinity_active) platform.restoreAffinity(m.tid, m.orig) catch {};
-            if (m.uclamp_active and m.has_uclamp) {
-                platform.setUclamp(m.tid, m.uclamp_min, m.uclamp_max) catch {};
+        var restored: usize = 0;
+        var w: usize = 0;
+        for (self.managed[0..self.managed_len]) |m| {
+            if (!platform.tidAlive(self.io, m.tid)) {
+                restored += 1;
+                continue;
+            }
+            self.managed[w] = m;
+            _ = self.restoreManagedField(m.tid, .affinity);
+            _ = self.restoreManagedField(m.tid, .uclamp);
+            const remaining = self.managed[w];
+            if (remaining.affinity_active or remaining.uclamp_active) {
+                self.managed[w] = remaining;
+                w += 1;
+            } else {
+                restored += 1;
             }
         }
-        self.managed_len = 0;
-        return n;
+        self.managed_len = w;
+        return restored;
     }
 
     fn tick(self: *Daemon, cfg: *const xts.config.Config) !Stats {
@@ -381,11 +392,17 @@ const Daemon = struct {
     }
 };
 
-fn shutdown(d: *Daemon, io: std.Io) void {
+fn shutdown(d: *Daemon, io: std.Io) bool {
     const restored = d.restoreAll();
+    if (d.managed_len != 0) {
+        std.debug.print("[xts] restored {d} threads, {d} pending; retrying\n", .{ restored, d.managed_len });
+        std.Io.sleep(io, std.Io.Duration.fromMilliseconds(100), .awake) catch {};
+        return false;
+    }
     platform.remove(io, stop_path);
     d.writeState(false, null, .{});
     std.debug.print("[xts] restored {d} threads, exit\n", .{restored});
+    return true;
 }
 
 pub fn run(io: std.Io, allocator: std.mem.Allocator) !void {
@@ -414,8 +431,8 @@ pub fn run(io: std.Io, allocator: std.mem.Allocator) !void {
 
     while (true) {
         if (stopRequested(io)) {
-            shutdown(&d, io);
-            return;
+            if (shutdown(&d, io)) return;
+            continue;
         }
 
         var conf_buf: [8192]u8 = undefined;
@@ -429,14 +446,14 @@ pub fn run(io: std.Io, allocator: std.mem.Allocator) !void {
         if (!cfg.enabled) {
             _ = d.restoreAll();
             d.writeState(false, &cfg, .{});
-            std.Io.sleep(io, std.Io.Duration.fromMilliseconds(1000), .awake) catch {};
+            std.Io.sleep(io, std.Io.Duration.fromMilliseconds(if (d.managed_len == 0) 1000 else 100), .awake) catch {};
             continue;
         }
 
         const stats = d.tick(&cfg) catch Stats{};
         if (stopRequested(io)) {
-            shutdown(&d, io);
-            return;
+            if (shutdown(&d, io)) return;
+            continue;
         }
         d.writeState(true, &cfg, stats);
         std.Io.sleep(io, std.Io.Duration.fromMilliseconds(@intCast(cfg.scan_ms)), .awake) catch {};
