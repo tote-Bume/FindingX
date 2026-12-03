@@ -137,7 +137,8 @@ pub fn matchesTarget(cfg: *const Config, cmdline: []const u8) bool {
     if (!cfg.hasTargets()) return true;
     var it = targetIter(cfg);
     while (it.next()) |t| {
-        if (std.mem.startsWith(u8, cmdline, t)) return true;
+        if (std.mem.eql(u8, cmdline, t)) return true;
+        if (cmdline.len > t.len + 1 and std.mem.startsWith(u8, cmdline, t) and cmdline[t.len] == ':') return true;
     }
     return false;
 }
@@ -185,7 +186,10 @@ test "target matching supports package and process suffix" {
     const cfg = parse("TARGET_APPS=com.kurogame.wutheringwaves, com.miHoYo.Yuanshen\n");
     try std.testing.expect(matchesTarget(&cfg, "com.kurogame.wutheringwaves"));
     try std.testing.expect(matchesTarget(&cfg, "com.kurogame.wutheringwaves:push"));
+    try std.testing.expect(!matchesTarget(&cfg, "com.kurogame.wutheringwaves.extra"));
+    try std.testing.expect(!matchesTarget(&cfg, "com.kurogame.wutheringwaves:"));
     try std.testing.expect(matchesTarget(&cfg, "com.miHoYo.Yuanshen"));
+    try std.testing.expect(!matchesTarget(&cfg, "com.miHoYo.Yuanshen.beta"));
     try std.testing.expect(!matchesTarget(&cfg, "com.android.systemui"));
     const global = parse("TARGET_APPS=\n");
     try std.testing.expect(matchesTarget(&global, "anything"));

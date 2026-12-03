@@ -74,7 +74,7 @@ jobs:
       - name: build & pack
         shell: pwsh
         run: |
-          powershell -NoProfile -File build\build.ps1 -Version 0.0.0-ci -Code 99999 -SkipChangelog
+          pwsh -NoProfile -File build\build.ps1 -Version 0.0.0-ci -Code 99999 -SkipChangelog
       - name: verify zip
         shell: pwsh
         run: |
