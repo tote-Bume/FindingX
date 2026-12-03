@@ -9,9 +9,21 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: mlugg/setup-zig@v1
-        with:
-          version: 0.17.1
+      - name: Install Zig 0.17.1
+        shell: pwsh
+        run: |
+          $url = "https://ziglang.org/download/0.17.1/zig-x86_64-windows-0.17.1.zip"
+          $expected = "b03f477a1943673e02aca0f570e8030dffd536ce1f45cbc4d3326ec31159562e"
+          $archive = Join-Path $env:RUNNER_TEMP "zig-0.17.1.zip"
+          $install = Join-Path $env:RUNNER_TEMP "zig-0.17.1"
+          Invoke-WebRequest -Uri $url -OutFile $archive
+          $actual = (Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne $expected) { throw "Zig SHA256 mismatch: $actual" }
+          if (Test-Path $install) { Remove-Item $install -Recurse -Force }
+          Expand-Archive -LiteralPath $archive -DestinationPath $install
+          $zigRoot = Join-Path $install "zig-x86_64-windows-0.17.1"
+          if (-not (Test-Path (Join-Path $zigRoot "zig.exe"))) { throw "zig.exe was not installed" }
+          $zigRoot | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
       - name: toolchain identity
         shell: pwsh
         run: |
@@ -39,9 +51,21 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: mlugg/setup-zig@v1
-        with:
-          version: 0.17.1
+      - name: Install Zig 0.17.1
+        shell: pwsh
+        run: |
+          $url = "https://ziglang.org/download/0.17.1/zig-x86_64-windows-0.17.1.zip"
+          $expected = "b03f477a1943673e02aca0f570e8030dffd536ce1f45cbc4d3326ec31159562e"
+          $archive = Join-Path $env:RUNNER_TEMP "zig-0.17.1.zip"
+          $install = Join-Path $env:RUNNER_TEMP "zig-0.17.1"
+          Invoke-WebRequest -Uri $url -OutFile $archive
+          $actual = (Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne $expected) { throw "Zig SHA256 mismatch: $actual" }
+          if (Test-Path $install) { Remove-Item $install -Recurse -Force }
+          Expand-Archive -LiteralPath $archive -DestinationPath $install
+          $zigRoot = Join-Path $install "zig-x86_64-windows-0.17.1"
+          if (-not (Test-Path (Join-Path $zigRoot "zig.exe"))) { throw "zig.exe was not installed" }
+          $zigRoot | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
       - name: toolchain identity
         shell: pwsh
         run: |
